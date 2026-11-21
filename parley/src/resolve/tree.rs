@@ -351,7 +351,6 @@ mod tests {
     fn root_style() -> ResolvedStyle<u32> {
         let mut fcx = crate::FontContext {
             collection: fontique::Collection::new(fontique::CollectionOptions {
-                shared: false,
                 system_fonts: false,
             }),
             source_cache: fontique::SourceCache::default(),

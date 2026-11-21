@@ -96,7 +96,6 @@ pub(crate) fn load_fonts(
 
 pub(crate) fn create_font_context() -> FontContext {
     let mut collection = Collection::new(CollectionOptions {
-        shared: false,
         system_fonts: false,
     });
     load_fonts(&mut collection, parley_dev::font_dirs()).unwrap();
