@@ -83,7 +83,6 @@ fn check_font(font_family: &str, expected_residuals: u64) {
     );
 
     let mut collection = Collection::new(CollectionOptions {
-        shared: false,
         system_fonts: false,
     });
     collection.register_fonts(Blob::new(Arc::new(font.bytes.to_vec())), None);
