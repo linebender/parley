@@ -210,17 +210,21 @@ impl EffectiveSpacing {
 
 /// Write the [`Gaps`] for the shaped clusters in `slice` into `cluster_gaps`,
 /// given that `spacing` applies.
+///
+/// If `split_off_by_l1`, the first atom gets no gaps (see
+/// [`super::data::LineItemData::split_off_by_l1`]).
 pub(crate) fn push_cluster_gaps(
     cluster_gaps: &mut Vec<Gaps>,
     slice: ShapedSlice<'_>,
     spacing: EffectiveSpacing,
     is_rtl: bool,
+    split_off_by_l1: bool,
 ) {
     let start = cluster_gaps.len();
     cluster_gaps.resize(start + slice.shaped_clusters().len(), Gaps::ZERO);
     let entries = &mut cluster_gaps[start..];
     let base = slice.shaped_clusters_range().start;
-    for atom in slice.atoms_start() {
+    for atom in slice.atoms_start().skip(usize::from(split_off_by_l1)) {
         let gaps = spacing.gaps(&atom);
         if gaps.before == 0. && gaps.after == 0. {
             continue;

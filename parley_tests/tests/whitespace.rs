@@ -6,8 +6,9 @@ use crate::{
     util::{ColorBrush, TestEnv},
 };
 use parley::{
-    Alignment, AlignmentOptions, BaseDirection, BreakReason, FloatedBox, InlineBox, Layout,
-    OverflowWrap, StyleProperty, TextWrapMode, VerticalAlign, WhiteSpaceCollapse, WordBreak,
+    Alignment, AlignmentOptions, BaseDirection, BreakReason, Cluster, FloatedBox, InlineBox,
+    Layout, OverflowWrap, StyleProperty, TextWrapMode, VerticalAlign, WhiteSpaceCollapse,
+    WordBreak,
 };
 
 fn nearly_eq(actual: f32, expected: f32) {
@@ -409,5 +410,37 @@ fn break_spaces_inline_boxes_and_rtl() {
             }
             nearly_eq(layout.full_width(), layout.calculate_content_widths().min);
         }
+    }
+}
+
+#[test]
+fn trailing_whitespace_takes_paragraph_direction() {
+    let mut env = TestEnv::new(test_name!(), None);
+
+    // Following UAX #9 rule L1, whitespace ending a line takes the paragraph's bidi level. It
+    // is then at the line's end edge and hangs, also if it follows text of the other direction.
+    //
+    // A prepend character followed by a space forms a single grapheme. The space is split off it,
+    // hangs, and the grapheme's spacing gap is applied to the prepend character.
+    for (name, text, direction, letter_spacing) in [
+        ("arabic", "ببب ببب", BaseDirection::Ltr, 0.),
+        ("latin", "aaa aaa", BaseDirection::Rtl, 0.),
+        ("arabic_prepend", "ب\u{070F} ب", BaseDirection::Ltr, 12.),
+        ("latin_prepend", "a\u{0D4E} b", BaseDirection::Rtl, 12.),
+    ] {
+        let mut builder = env.ranged_builder(text);
+        builder.set_base_direction(direction);
+        builder.push_default(StyleProperty::FontSize(24.));
+        builder.push_default(StyleProperty::LetterSpacing(letter_spacing));
+        let mut layout = builder.build(text);
+        // The first word fills the line (the space after it hangs).
+        let min_content_width = layout.calculate_content_widths().min;
+        layout.break_all_lines(Some(min_content_width));
+        env.with_name(name)
+            .check_cluster_snapshot(&layout, text, 12.);
+
+        // The space takes the paragraph's direction.
+        let space = Cluster::from_byte_index(&layout, text.find(' ').unwrap()).unwrap();
+        assert_eq!(space.is_rtl(), direction == BaseDirection::Rtl);
     }
 }

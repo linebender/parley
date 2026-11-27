@@ -341,6 +341,7 @@ impl CharInfo {
     const EMOJI_MODIFIER_BASE_SHIFT: u16 = 12;
     const INLINE_OBJECT_SHIFT: u16 = 13;
     const DEFAULT_IGNORABLE_SHIFT: u16 = 14;
+    const BIDI_RESET_AT_LINE_END_SHIFT: u16 = 15;
 
     const VARIATION_SELECTOR_MASK: u16 = 1 << Self::VARIATION_SELECTOR_SHIFT;
     const REGION_INDICATOR_MASK: u16 = 1 << Self::REGION_INDICATOR_SHIFT;
@@ -357,6 +358,7 @@ impl CharInfo {
     const EMOJI_MODIFIER_BASE_MASK: u16 = 1 << Self::EMOJI_MODIFIER_BASE_SHIFT;
     const INLINE_OBJECT_MASK: u16 = 1 << Self::INLINE_OBJECT_SHIFT;
     const DEFAULT_IGNORABLE_MASK: u16 = 1 << Self::DEFAULT_IGNORABLE_SHIFT;
+    const BIDI_RESET_AT_LINE_END_MASK: u16 = 1 << Self::BIDI_RESET_AT_LINE_END_SHIFT;
 
     fn new(
         script: Script,
@@ -374,6 +376,7 @@ impl CharInfo {
         is_emoji_modifier: bool,
         is_emoji_modifier_base: bool,
         is_default_ignorable: bool,
+        is_bidi_reset_at_line_end: bool,
     ) -> Self {
         Self {
             script,
@@ -390,7 +393,8 @@ impl CharInfo {
                 | (is_emoji_presentation as u16) << Self::EMOJI_PRESENTATION_SHIFT
                 | (is_emoji_modifier as u16) << Self::EMOJI_MODIFIER_SHIFT
                 | (is_emoji_modifier_base as u16) << Self::EMOJI_MODIFIER_BASE_SHIFT
-                | (is_default_ignorable as u16) << Self::DEFAULT_IGNORABLE_SHIFT,
+                | (is_default_ignorable as u16) << Self::DEFAULT_IGNORABLE_SHIFT
+                | (is_bidi_reset_at_line_end as u16) << Self::BIDI_RESET_AT_LINE_END_SHIFT,
         }
     }
 
@@ -466,6 +470,20 @@ impl CharInfo {
     #[inline(always)]
     pub fn is_default_ignorable(self) -> bool {
         self.flags & Self::DEFAULT_IGNORABLE_MASK != 0
+    }
+
+    /// Whether according to [UAX #9 rule L1], this character's bidi level should be reset to the
+    /// paragraph's bidi level when it's part of whitespace that ends the line.
+    ///
+    /// This is based on the character's bidi class, and while these characters are mostly
+    /// [`Whitespace`](`crate::shape::Whitespace`), the two sets are not identical. For example, a
+    /// no-break space should not be reset, and isolate formatting characters are reset though
+    /// they're not whitespace.
+    ///
+    /// [l1]: https://www.unicode.org/reports/tr9/#L1
+    #[inline(always)]
+    pub fn is_bidi_reset_at_line_end(self) -> bool {
+        self.flags & Self::BIDI_RESET_AT_LINE_END_MASK != 0
     }
 
     /// Whether this character contributes glyphs to shaping (`false` for control characters and
@@ -869,6 +887,7 @@ pub(crate) fn analyze_text(
             properties.is_emoji_modifier(),
             properties.is_emoji_modifier_base(),
             properties.is_default_ignorable(),
+            bidi::is_reset_at_line_end(bidi_class),
         ));
     }
 

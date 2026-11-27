@@ -159,6 +159,7 @@ pub(crate) fn align<B: Brush>(layout: &mut LayoutData<B>) {
                     item.slice(layout),
                     spacing,
                     item.is_rtl(),
+                    item.split_off_by_l1,
                 );
                 gaps_start
             });

@@ -10,6 +10,7 @@ use crate::style::Brush;
 
 use core::ops::Range;
 use fontique::Synthesis;
+use parlance::BidiLevel;
 use parley_engine::{
     Atom, Atoms, FontMetrics, Glyph, Graphemes, NormalizedCoord, ShapedClusterGlyphs, ShapedRun,
     ShapedSlice,
@@ -158,9 +159,19 @@ impl<'a, B: Brush> Run<'a, B> {
             .into()
     }
 
+    /// The run's bidi level.
+    ///
+    /// Note that due to [UAX #9 rule L1], this can differ from the level the run was shaped at.
+    ///
+    /// [UAX #9 rule L1]: https://www.unicode.org/reports/tr9/#L1
+    pub(crate) fn bidi_level(&self) -> BidiLevel {
+        self.line_data
+            .map_or(self.shaped.bidi_level, |data| data.bidi_level)
+    }
+
     /// Returns `true` if the run has right-to-left directionality.
     pub fn is_rtl(&self) -> bool {
-        self.shaped.bidi_level.is_rtl()
+        self.bidi_level().is_rtl()
     }
 
     /// Returns the number of clusters in the run.

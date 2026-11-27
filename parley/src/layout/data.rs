@@ -166,6 +166,13 @@ pub(crate) struct LineItemData {
     /// When there is no spacing or justification (i.e. no additional gaps), this is `None`.
     /// Note that this is only initialised during alignment.
     pub(crate) gaps_start: Option<u32>,
+    /// Whether this item was split off mid-atom from another item by bidi L1 reordering.
+    ///
+    /// This happens when we tear a grapheme apart for bidi L1 reordering. Note that this happens
+    /// after line breaking, and when line breaking we measured the atom whole. In particular, we
+    /// measured any [`Spacing`] of a grapheme only once. After L1, we must still apply [`Spacing`]
+    /// only once for that grapheme, so we don't add it if this is `true`.
+    pub(crate) split_off_by_l1: bool,
     /// If `Some`, this is item is a reshaped run, and this is that run's index into
     /// [`LayoutData::reshaped`].
     ///
@@ -517,22 +524,11 @@ impl ContentWidthsMeasurer {
         for (run_idx, run) in layout_data.runs.iter().enumerate() {
             let slice = layout_data.shaped_text.run_slice(run_idx as u32);
             let run_spacing = run.spacing;
-            let bidi_level = layout_data.shaped_text.runs()[run_idx].bidi_level;
-            // Trailing whitespace can only hang if it ends up at the line's end edge after
-            // bidi reordering. We don't currently apply UAX #9 L1 (resetting trailing
-            // whitespace to paragraph level), so only logically-last items that match the
-            // paragraph level are guaranteed to be at that edge.
-            let can_hang = bidi_level == layout_data.base_level;
 
             if run_spacing.is_zero() {
-                self.measure_text_run::<B, false>(
-                    &layout_data.styles,
-                    slice,
-                    run_spacing,
-                    can_hang,
-                );
+                self.measure_text_run::<B, false>(&layout_data.styles, slice, run_spacing);
             } else {
-                self.measure_text_run::<B, true>(&layout_data.styles, slice, run_spacing, can_hang);
+                self.measure_text_run::<B, true>(&layout_data.styles, slice, run_spacing);
             }
         }
 
@@ -570,7 +566,6 @@ impl ContentWidthsMeasurer {
         styles: &[Style<B>],
         slice: ShapedSlice<'_>,
         spacing: Spacing,
-        can_hang: bool,
     ) {
         let clusters = slice.shaped_clusters();
         // The cluster index at which nothing has been placed on the current line yet, if any.
@@ -616,8 +611,7 @@ impl ContentWidthsMeasurer {
 
             // A cluster hangs if all of its characters hang. Its first character is checked via the
             // cached flags so the common case never touches `characters`.
-            let hangs = can_hang
-                && whitespace_hangs(whitespace, style)
+            let hangs = whitespace_hangs(whitespace, style)
                 && (cluster.char_len() == 1
                     || slice
                         .characters_in(cluster.chars_range())
