@@ -1296,8 +1296,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
             // If the line's start was reshaped, we first walk those reshaped clusters, then come
             // back for the rest of the run.
             let in_reshaped_start = self.state.line.in_reshaped_start;
-            // The reshaped start lives in the reshaper's cache, so soft hyphen breaks inside it
-            // can't be measured up front. They fall back to `overflows_once_reshaped`.
+            // The reshaped start's slice borrows the reshaper, so it can't also measure soft hyphen edits
             let (slice, mut soft_hyphen_reshaper) = if in_reshaped_start {
                 let data = &self.layout.data;
                 let start = self.state.line.chars.start;
