@@ -472,8 +472,8 @@ impl CharInfo {
         self.flags & Self::DEFAULT_IGNORABLE_MASK != 0
     }
 
-    /// Whether according to [UAX #9 rule L1], this character's bidi level should be reset to the
-    /// paragraph's bidi level when it's part of whitespace that ends the line.
+    /// Whether according to [UAX #9 rule L1][l1], this character's bidi level should be reset to
+    /// the paragraph's bidi level when it's part of whitespace that ends the line.
     ///
     /// This is based on the character's bidi class, and while these characters are mostly
     /// [`Whitespace`](`crate::shape::Whitespace`), the two sets are not identical. For example, a
