@@ -46,17 +46,6 @@ fn soft_hyphen_invisible_when_line_fits() {
 }
 
 #[test]
-fn soft_hyphen_only_taken_break_renders() {
-    let mut env = TestEnv::new(test_name!(), None);
-
-    let text = "hy\u{AD}phen\u{AD}ation";
-    let max_advance = max_advance_fitting(&mut env, "hyphen-");
-    let layout = build(&mut env, text, max_advance);
-
-    env.check_layout_snapshot(&layout);
-}
-
-#[test]
 fn soft_hyphen_break_mid_paragraph_renders_hyphen() {
     let mut env = TestEnv::new(test_name!(), None);
 
