@@ -9,16 +9,16 @@ use crate::test_name;
 use crate::util::{ColorBrush, TestEnv};
 use parley::{Alignment, AlignmentOptions, BreakReason, Layout};
 
-fn build(env: &mut TestEnv, text: &str, max_advance: Option<f32>) -> Layout<ColorBrush> {
+fn build(env: &mut TestEnv, text: &str, max_advance: impl Into<Option<f32>>) -> Layout<ColorBrush> {
     let builder = env.ranged_builder(text);
     let mut layout = builder.build(text);
-    layout.break_all_lines(max_advance);
+    layout.break_all_lines(max_advance.into());
     layout.set_alignment(Alignment::Start, AlignmentOptions::default());
     layout
 }
 
-fn max_advance_fitting(env: &mut TestEnv, text: &str) -> Option<f32> {
-    Some(build(env, text, None).width() + 0.1)
+fn max_advance_fitting(env: &mut TestEnv, text: &str) -> f32 {
+    build(env, text, None).width() + 0.1
 }
 
 #[test]
@@ -108,6 +108,36 @@ fn soft_hyphen_before_hard_break_renders_no_hyphen() {
     let layout = build(&mut env, text, None);
 
     assert_eq!(layout.get(0).unwrap().break_reason(), BreakReason::Explicit);
+
+    env.check_layout_snapshot(&layout);
+}
+
+#[test]
+fn soft_hyphen_after_space_renders_no_hyphen() {
+    let mut env = TestEnv::new(test_name!(), None);
+
+    let text = "word \u{AD}next";
+    let max_advance = max_advance_fitting(&mut env, "word ");
+    let word_width = build(&mut env, "word", None).width();
+    let layout = build(&mut env, text, max_advance);
+
+    let metrics = layout.get(0).unwrap().metrics();
+    assert_eq!(metrics.advance - metrics.hanging_advance, word_width);
+
+    env.check_layout_snapshot(&layout);
+}
+
+#[test]
+fn soft_hyphen_lines_never_overflow() {
+    let mut env = TestEnv::new(test_name!(), None);
+
+    let text = "i\u{AD}i\u{AD}i\u{AD}ii";
+    let max_advance = max_advance_fitting(&mut env, "iii");
+    let layout = build(&mut env, text, max_advance);
+
+    for line in layout.lines() {
+        assert!(line.metrics().advance <= max_advance);
+    }
 
     env.check_layout_snapshot(&layout);
 }
