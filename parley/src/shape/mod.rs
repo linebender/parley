@@ -5,6 +5,9 @@
 //! and `icu` for text analysis.
 
 use alloc::vec::Vec;
+use core::iter::{Copied, Enumerate, Peekable};
+use core::slice;
+use core::str::CharIndices;
 use parley_engine::shape::{CharCluster, Coverage};
 use parley_engine::{Analysis, FontInstance, FontInstanceRef, ShapeOptions, Shaper};
 use smallvec::SmallVec;
@@ -63,19 +66,14 @@ pub(crate) fn shape_text<'a, B: Brush>(
 
     let mut fq = fcx.collection.query(&mut fcx.source_cache);
 
-    let mut floated_box_iter = floated_boxes.iter().peekable();
-
     // Merge font features with letter-spacing ligature suppression.
     //
     // TODO: Do not suppress optional ligatures for cursive scripts - see
     // <https://www.w3.org/TR/css-text-4/#cursive-tracking>. This should be done after
     // <https://github.com/linebender/parley/pull/998> or equivalent.
     //
-    // TODO: This copy is slightly unfortunate (though solvable). It's required currently,
-    // because the iterator providing `ShapeOptions` has to provide a borrowed `&'a [FontFeature]`,
-    // which cannot be tied to the lifetime of the call to `Iterator::next`. What we'd need is a
-    // lending iterator (i.e., we probably just need to let `parley_engine` take some trait
-    // providing the items).
+    // TODO: This copy is no longer needed in most cases (where there isn't letter spacing - or synthesis in the future).
+    // We should instead do this just-in-time in `shape_options`
     style_features.clear();
     style_features.extend(styles.iter().map(|style| {
         let style_features = rcx.features(style.font_features).unwrap_or(&[]);
@@ -91,101 +89,22 @@ pub(crate) fn shape_text<'a, B: Brush>(
     }));
     let style_features = &*style_features;
 
-    // Split when shaping-relevant style properties change and at floated boxes.
-    let items = {
-        // TODO: we currently walk characters here, but we could instead just walk boundaries of
-        // styles, explicit splits, and floated boxes.
-        let char_count = char_style_indices.len();
-
-        // The first character of the item currently being built.
-        let mut item_start_char = 0_usize;
-
-        let mut shaping_splits = shaping_splits.iter().copied().peekable();
-
-        // Positioned at `item_start_char`, i.e., the first character not yet covered by an item.
-        let mut chars = text.char_indices().enumerate().peekable();
-        core::iter::from_fn(move || {
-            if item_start_char == char_count {
-                return None;
-            }
-
-            let item_style_index = char_style_indices[item_start_char];
-            let item_style = &styles[usize::from(item_style_index)];
-
-            // Items are at least one character long, therefore the item's own first character is
-            // never a split point.
-            chars.next();
-
-            let char_end = loop {
-                let Some(&(char_index, (byte_index, _))) = chars.peek() else {
-                    // End of text.
-                    break char_count;
-                };
-
-                // Split at floated boxes, so each box falls on a shaping boundary.
-                //
-                // We loop because there may be multiple boxes at this index.
-                let mut split = false;
-                while let Some(floated_box) = floated_box_iter.peek() {
-                    if floated_box.index < byte_index {
-                        // Floated boxes *before* this index are popped (this occurs if the itemizer
-                        // split a run and we were not called, such as at a bidi boundary).
-                        floated_box_iter.next();
-                    } else if floated_box.index == byte_index {
-                        floated_box_iter.next();
-                        split = true;
-                    } else {
-                        break;
-                    }
-                }
-
-                split |= shaping_splits.next_if_eq(&byte_index).is_some();
-
-                if split {
-                    break char_index;
-                }
-
-                let style_index = char_style_indices[char_index];
-                if style_index != item_style_index {
-                    let style = &styles[usize::from(style_index)];
-                    split = !nearly_eq(style.font_size, item_style.font_size)
-                        || style.locale != item_style.locale
-                        || style.font_variations != item_style.font_variations
-                        || style.font_features != item_style.font_features
-                        || !nearly_eq(style.letter_spacing, item_style.letter_spacing)
-                        || !nearly_eq(style.word_spacing, item_style.word_spacing);
-                }
-
-                if split {
-                    break char_index;
-                }
-
-                chars.next();
-            };
-
-            item_start_char = char_end;
-            Some(parley_engine::itemize::Item {
-                char_end: char_end as u32,
-                options: ShapeOptions {
-                    language: item_style.locale,
-                    font_size: item_style.font_size,
-                    // TODO: Keep the logical font size in `ResolvedStyle` instead of
-                    // dividing the scale back out.
-                    point_size: item_style.font_size / scale,
-                    features: &style_features[item_style_index as usize],
-                    variations: rcx.variations(item_style.font_variations).unwrap_or(&[]),
-                },
-            })
-        })
-    };
-
-    let font_selector = FontSelector::new(&mut fq, rcx, styles);
+    let font_selector = FontSelector::new(
+        &mut fq,
+        rcx,
+        styles,
+        text,
+        char_style_indices,
+        floated_boxes,
+        shaping_splits,
+        style_features,
+        scale,
+    );
 
     scx.shape_text(
         text,
         analysis,
         char_style_indices,
-        items,
         font_selector,
         false,
         &mut layout.data.shaped_text,
@@ -227,6 +146,17 @@ struct FontSelector<'a, 'b, B: Brush> {
     fonts_id: Option<usize>,
     rcx: &'a ResolveContext,
     styles: &'a [ResolvedStyle<B>],
+    char_style_indices: &'b [u16],
+    /// Positioned at the first character not yet covered by an item.
+    chars: Peekable<Enumerate<CharIndices<'b>>>,
+    floated_boxes: Peekable<slice::Iter<'b, FloatedBox>>,
+    shaping_splits: Peekable<Copied<slice::Iter<'b, usize>>>,
+    /// Font features for each style, parallel to `styles`.
+    style_features: &'b [SmallVec<[FontFeature; 8]>],
+    scale: f32,
+    /// Style index for the current item's shaping options.
+    item_style_index: u16,
+    /// Style index of the last cluster a font was selected for.
     style_index: u16,
     attrs: fontique::Attributes,
 
@@ -246,6 +176,12 @@ impl<'a, 'b, B: Brush> FontSelector<'a, 'b, B> {
         query: &'b mut Query<'a>,
         rcx: &'a ResolveContext,
         styles: &'a [ResolvedStyle<B>],
+        text: &'b str,
+        char_style_indices: &'b [u16],
+        floated_boxes: &'b [FloatedBox],
+        shaping_splits: &'b [usize],
+        style_features: &'b [SmallVec<[FontFeature; 8]>],
+        scale: f32,
     ) -> Self {
         let attrs = fontique::Attributes::default();
 
@@ -254,6 +190,13 @@ impl<'a, 'b, B: Brush> FontSelector<'a, 'b, B> {
             fonts_id: None,
             rcx,
             styles,
+            char_style_indices,
+            chars: text.char_indices().enumerate().peekable(),
+            floated_boxes: floated_boxes.iter().peekable(),
+            shaping_splits: shaping_splits.iter().copied().peekable(),
+            style_features,
+            scale,
+            item_style_index: 0,
             style_index: 0,
             attrs,
             query_yields_font: None,
@@ -262,23 +205,90 @@ impl<'a, 'b, B: Brush> FontSelector<'a, 'b, B> {
     }
 }
 
-impl<'a, 'b, B: Brush> parley_engine::FontSelector for FontSelector<'a, 'b, B> {
-    fn begin_segment(
-        &mut self,
-        segment: &parley_engine::itemize::Segment,
-        options: &ShapeOptions<'_>,
-    ) {
+impl<B: Brush> parley_engine::FontSelector for FontSelector<'_, '_, B> {
+    fn next_shaping_boundary(&mut self) -> Option<u32> {
+        // Items are at least one character long, therefore the item's first character is
+        // never a split point.
+        let (item_start_char, _) = self.chars.next()?;
+        let item_style_index = self.char_style_indices[item_start_char];
+        self.item_style_index = item_style_index;
+        let item_style = &self.styles[usize::from(item_style_index)];
+
+        // TODO: we currently walk characters here, but we could instead just walk boundaries of
+        // styles, explicit splits, and floated boxes.
+        loop {
+            let &(char_index, (byte_index, _)) = self.chars.peek()?;
+
+            // Split at floated boxes, so each box falls on a shaping boundary.
+            //
+            // We loop because there may be multiple boxes at this index.
+            let mut split = false;
+            while let Some(floated_box) = self.floated_boxes.peek() {
+                if floated_box.index > byte_index {
+                    break;
+                }
+                split |= floated_box.index == byte_index;
+                self.floated_boxes.next();
+            }
+
+            split |= self.shaping_splits.next_if_eq(&byte_index).is_some();
+
+            if split {
+                return Some(char_index as u32);
+            }
+
+            let style_index = self.char_style_indices[char_index];
+            if style_index != item_style_index {
+                let style = &self.styles[usize::from(style_index)];
+                split = !nearly_eq(style.font_size, item_style.font_size)
+                    || style.locale != item_style.locale
+                    || style.font_variations != item_style.font_variations
+                    || style.font_features != item_style.font_features
+                    || !nearly_eq(style.letter_spacing, item_style.letter_spacing)
+                    || !nearly_eq(style.word_spacing, item_style.word_spacing);
+            }
+
+            if split {
+                return Some(char_index as u32);
+            }
+
+            self.chars.next();
+        }
+    }
+
+    fn begin_segment(&mut self, segment: &parley_engine::itemize::Segment) {
+        let item_style = &self.styles[usize::from(self.item_style_index)];
         self.query.set_fallbacks(fontique::FallbackKey::new(
             segment.script,
-            options.language.as_ref(),
+            item_style.locale.as_ref(),
         ));
         self.query_yields_font = None;
+    }
+
+    fn shape_options(
+        &mut self,
+        _segment: &parley_engine::itemize::Segment,
+        _run: parley_engine::itemize::TextRange,
+        _font: FontInstanceRef<'_>,
+    ) -> ShapeOptions<'_> {
+        let item_style = &self.styles[usize::from(self.item_style_index)];
+        ShapeOptions {
+            language: item_style.locale,
+            font_size: item_style.font_size,
+            // TODO: Keep the logical font size in `ResolvedStyle` instead of
+            // dividing the scale back out.
+            point_size: item_style.font_size / self.scale,
+            features: &self.style_features[usize::from(self.item_style_index)],
+            variations: self
+                .rcx
+                .variations(item_style.font_variations)
+                .unwrap_or(&[]),
+        }
     }
 
     fn select_font(
         &mut self,
         _segment: &parley_engine::itemize::Segment,
-        _options: &ShapeOptions<'_>,
         cluster: &mut CharCluster,
     ) -> Option<FontInstanceRef<'_>> {
         let style_index = cluster.style_index();
