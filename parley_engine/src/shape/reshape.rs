@@ -13,7 +13,7 @@ use harfrust::ShapeOptions as HarfShapeOptions;
 use crate::{
     Glyph, ShapedRun, ShapedSlice, ShapedText,
     itemize::TextRange,
-    lru_cache::LruCache,
+    lru_cache::{LruCache, LruStore},
     shape::{
         ShapedCluster, cache,
         shaped_text::push_glyph_buffer,
@@ -422,7 +422,7 @@ struct CachedFragment {
 /// result rarely differing from [`Self::line`].
 pub struct Reshaper {
     shape_data_cache: LruCache<cache::ShapeDataKey, harfrust::Font>,
-    shape_plan_cache: LruCache<cache::ShapePlanId, harfrust::ShapePlan>,
+    shape_plan_cache: LruStore<(cache::ShapeDataKey, harfrust::ShapePlan)>,
 
     buffer: harfrust::Buffer,
     features: Vec<harfrust::Feature>,
@@ -435,7 +435,7 @@ impl Default for Reshaper {
         const MAX_ENTRIES: usize = 16;
         Self {
             shape_data_cache: LruCache::new(MAX_ENTRIES),
-            shape_plan_cache: LruCache::new(MAX_ENTRIES),
+            shape_plan_cache: LruStore::new(MAX_ENTRIES),
 
             buffer: harfrust::Buffer::new(),
             features: Vec::new(),
@@ -465,19 +465,31 @@ impl Reshaper {
     /// Measure the effect of starting a line at character index `line_start_char` with the given
     /// `edit`.
     ///
+    /// This also returns the reshaped clusters starting the line, or `None` if the line's start
+    /// needed no reshaping. Note this slice's shaped cluster indices index only into this slice
+    /// itself (and in particular, they don't index into `shaped`).
+    ///
     /// # Panics
     ///
     /// Panics if `edit` replaces characters past the end of the [`ShapedRun`] at the line's edge.
     #[inline]
-    pub fn measure_start<'e>(
-        &mut self,
+    pub fn measure_start<'a, 'e>(
+        &'a mut self,
         text: &str,
-        shaped: &ShapedText,
+        shaped: &'a ShapedText,
         line_start_char: u32,
         edit: Option<Edit<'e>>,
-    ) -> LineStart<'e> {
-        self.reshape_line_start(text, shaped, line_start_char, edit, SpliceMode::Fast, None)
-            .unwrap()
+    ) -> (LineStart<'e>, Option<ShapedSlice<'a>>) {
+        let start = self
+            .reshape_line_start(text, shaped, line_start_char, edit, SpliceMode::Fast, None)
+            .unwrap();
+        let cache = &self.cache;
+        let slice = start.start_fragment.map(|fragment| {
+            let slot = (cache.find(fragment.chars, [edit, None]))
+                .expect("measuring the start just reshaped its fragment");
+            cache.slots[slot].fragment.run_slice(shaped, 0)
+        });
+        (start, slice)
     }
 
     /// Measure the effect of ending a line at character index `line_end_char` with the given
@@ -1148,14 +1160,12 @@ impl Reshaper {
     /// Returns the font unit scale.
     fn shape_like_run(&mut self, shaped: &ShapedText, run: &ShapedRun) -> f32 {
         let font = &shaped.fonts()[run.font_index];
-        let base_font = self.shape_data_cache.entry(
-            cache::ShapeDataKey::new(font.font.data.id(), font.font.index),
-            || {
-                let (data, _) = font.font.data.clone().into_raw_parts();
-                // TODO: How do we want to handle errors like this?
-                harfrust::Font::new(data, font.font.index).unwrap()
-            },
-        );
+        let face = cache::ShapeDataKey::new(font.font.data.id(), font.font.index);
+        let base_font = self.shape_data_cache.entry(face, || {
+            let (data, _) = font.font.data.clone().into_raw_parts();
+            // TODO: How do we want to handle errors like this?
+            harfrust::Font::new(data, font.font.index).unwrap()
+        });
         // The run's coordinates already include the synthesis's and the item's variations.
         let instance = base_font
             .instance_builder()
@@ -1174,26 +1184,23 @@ impl Reshaper {
         let hb_script = script_to_harfrust(run.script);
         let language = language_to_harfrust(run.language.as_ref());
         features_to_harfrust(&shaped.features()[run.features_range], &mut self.features);
-        let shaper_plan = self.shape_plan_cache.entry(
-            cache::ShapePlanKey::new(
-                font.font.data.id(),
-                font.font.index,
-                direction,
-                hb_script,
-                language.clone(),
-                &self.features,
-                instance.normalized_coords(),
-            ),
-            || {
-                harfrust::ShapePlan::new(
+        // Ensure that this logic is the same as in parley_engine/src/shape/shaper.rs
+        let plan_key = harfrust::ShapePlanKey::new(&instance, Some(hb_script), direction)
+            .language(language.as_ref())
+            .features(&self.features);
+        let (_, shaper_plan) = self
+            .shape_plan_cache
+            .entry(|(cached_face, plan)| face == *cached_face && plan_key.matches(plan))
+            .or_insert_with(|| {
+                let plan = harfrust::ShapePlan::new(
                     &instance,
                     direction,
                     Some(hb_script),
                     language.as_ref(),
                     &self.features,
-                )
-            },
-        );
+                );
+                (face, plan)
+            });
 
         let buffer = &mut self.buffer;
         buffer.set_cluster_level(harfrust::ClusterLevel::MonotoneCharacters);
@@ -1373,7 +1380,17 @@ mod tests {
                             continue;
                         }
                         let whole = reshape_whole(text, &shaped, p..q, equivalent_edits);
-                        let start = reshaper.measure_start(text, &shaped, p, edits[0]);
+                        let (start, start_slice) =
+                            reshaper.measure_start(text, &shaped, p, edits[0]);
+                        let splice = (shaped.shaped_clusters())
+                            .get(start.source_clusters_start as usize)
+                            .map_or(len, |c| c.chars_range().start);
+                        assert_eq!(start_slice.map_or(p..p, |s| s.char_range()), p..splice);
+                        if let Some(slice) = start_slice {
+                            let edits = [equivalent_edits[0], None];
+                            let whole = reshape_whole(text, &shaped, slice.char_range(), edits);
+                            assert_eq!(clusters(slice).collect::<Vec<_>>(), whole);
+                        }
                         let end = reshaper.measure_end(text, &shaped, q, edits[1]);
                         let fast = reshaper.line(text, &shaped, &start, &end);
                         for (line, exact) in [

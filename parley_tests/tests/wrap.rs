@@ -156,12 +156,10 @@ fn reshaped_lines_measure_as_shaped_alone() {
     };
     let expected: Vec<_> = (0..5).map(|i| (i..i + 1, round([a, v][i % 2]))).collect();
     assert_eq!(lines(&layout), expected);
-    // The reshaped pieces address the source text and its graphemes like the original runs.
-    let runs = || layout.lines().flat_map(|line| line.runs());
+    // The reshaped pieces' clusters address the source text like the original runs.
     let graphemes: Vec<_> = (0..5).map(|i| i..i + 1).collect();
-    let cluster_ranges: Vec<_> = runs().map(|run| run.cluster_range()).collect();
-    assert_eq!(cluster_ranges, graphemes);
-    let clusters = runs().flat_map(|run| run.clusters());
+    let runs = layout.lines().flat_map(|line| line.runs());
+    let clusters = runs.flat_map(|run| run.clusters());
     let text_ranges: Vec<_> = clusters.map(|c| c.text_range()).collect();
     assert_eq!(text_ranges, graphemes);
 
@@ -173,6 +171,22 @@ fn reshaped_lines_measure_as_shaped_alone() {
     breaker.revert();
     breaker.break_remaining(line_width);
     assert_eq!(lines(&layout), expected);
+}
+
+/// We also take soft wrap opportunities if they fall inside graphemes.
+///
+/// Compare in a browser:
+///
+/// ```
+/// <div style="width: 1px; font: 16px Roboto; background: #eee;">foo &#x0301;bar</div>
+/// ```
+#[test]
+fn wrap_between_space_and_combining_mark() {
+    let mut env = TestEnv::new(test_name!(), None);
+    let text = "foo \u{301}bar";
+    let mut layout = env.ranged_builder(text).build(text);
+    layout.break_all_lines(Some(1.));
+    env.check_layout_snapshot(&layout);
 }
 
 #[test]
