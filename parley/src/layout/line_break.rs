@@ -20,8 +20,8 @@ use crate::style::Brush;
 use crate::{BaselineShift, OverflowWrap, TextWrapMode, VerticalAlign, WhiteSpaceCollapse};
 
 use core::range::Range;
-use parley_engine::Atom;
-use parley_engine::shape::{Character, ReshapedTextMark, Reshaper, Whitespace};
+use parley_engine::shape::{Character, Edit, ReshapedTextMark, Reshaper, Whitespace};
+use parley_engine::{Atom, ShapedText};
 use smallvec::SmallVec;
 
 #[derive(Default)]
@@ -996,9 +996,10 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                 // in the non-hanging part.
                 return false;
             }
+            let soft_hyphen_edit = soft_hyphen_edit(text, shaped_text, line_end_char);
             let reshaper = &mut this.reshaper;
             let start = reshaper.measure_start(text, shaped_text, line_start_char, None);
-            let end = reshaper.measure_end(text, shaped_text, line_end_char, None);
+            let end = reshaper.measure_end(text, shaped_text, line_end_char, soft_hyphen_edit);
             let delta = reshaper
                 .line(text, shaped_text, &start, &end)
                 .advance_delta();
@@ -1275,8 +1276,14 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                     // We don't record boundaries when the advance is 0. As we do not want overflowing content to cause extra consecutive
                     // line breaks. We should accept the overflowing fragment in that scenario.
                     if self.state.line.x != 0.0 {
-                        self.state.mark_line_break_opportunity();
-                        // break_opportunity = true;
+                        // The first opportunity is still kept even if should result in an overflowing fragment.
+                        // Otherwise if rendering the soft hyphen will cause an overflow we don't mark it as a line breaking opportunity. 
+                        let fits = self.state.prev_boundary.is_none() 
+                            || soft_hyphen_break_fits(&self.layout.data.text, &self.layout.data.shaped_text, &mut self.reshaper, &self.state, fit_max_advance);
+                        if fits {
+                            self.state.mark_line_break_opportunity();
+                            // break_opportunity = true;
+                        }
                     }
                 } else if
                 // This text can contribute "emergency" line breaks.
@@ -1724,6 +1731,30 @@ impl<B: Brush> Drop for BreakLines<'_, B> {
     }
 }
 
+/// The edit turning a soft hyphen at the end of a line broken at `line_end_char` into a hyphen.
+///
+/// A soft hyphen is invisible unless the line is broken right after it, where it becomes a hyphen.
+fn soft_hyphen_edit(
+    text: &str,
+    shaped_text: &ShapedText,
+    line_end_char: u32,
+) -> Option<Edit<'static>> {
+    let last = shaped_text.characters()[..line_end_char as usize].last()?;
+    text[last.text_byte_range()]
+        .starts_with('\u{AD}')
+        .then_some(Edit::new(1, "\u{2010}"))
+}
+
+/// Whether breaking at `state`'s position still fits once a soft hyphen there becomes visible.
+fn soft_hyphen_break_fits(text: &str, shaped_text: &ShapedText, reshaper: &mut Reshaper, state: &BreakerState, fit_max_advance: f32) -> bool {
+    let line_end_char = shaped_text.shaped_clusters()[state.cluster_idx as usize].chars_range().start;
+    let Some(edit) = soft_hyphen_edit(text, shaped_text, line_end_char) else {
+        return true;
+    };
+    let end = reshaper.measure_end(text, shaped_text, line_end_char, Some(edit));
+    state.line.x + end.advance_delta() <= fit_max_advance
+}
+
 #[expect(clippy::cast_possible_truncation, reason = "deferred")]
 fn commit_line<B: Brush>(
     layout: &mut Layout<B>,
@@ -1748,16 +1779,22 @@ fn commit_line<B: Brush>(
     let edge_is_unsafe_to_break = |cluster: u32| {
         (shaped_clusters.get(cluster as usize)).is_some_and(|c| !c.is_safe_to_break_before())
     };
-    // Reshape the line if its edges fell at positions that are unsafe to break at.
+    let end_edit = matches!(break_reason, BreakReason::Regular | BreakReason::Emergency)
+        .then(|| soft_hyphen_edit(&layout.data.text, shaped_text, char_at(state.clusters.end)))
+        .flatten();
+    // Reshape the line if its edges fell at positions that are unsafe to break at, or if its end
+    // is edited.
     let reshaped_line = (edge_is_unsafe_to_break(state.clusters.start)
-        || edge_is_unsafe_to_break(state.clusters.end))
+        || edge_is_unsafe_to_break(state.clusters.end)
+        || end_edit.is_some())
     .then(
         #[inline(never)]
         || {
             let text = &layout.data.text;
             let start =
                 reshaper.measure_start(text, shaped_text, char_at(state.clusters.start), None);
-            let end = reshaper.measure_end(text, shaped_text, char_at(state.clusters.end), None);
+            let end =
+                reshaper.measure_end(text, shaped_text, char_at(state.clusters.end), end_edit);
             let line = reshaper.line(text, shaped_text, &start, &end);
             reshaper.push_line(text, shaped_text, &line, &mut layout.data.reshaped)
         },
