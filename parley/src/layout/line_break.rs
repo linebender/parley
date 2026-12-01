@@ -871,12 +871,14 @@ impl BreakerState {
         {
             return;
         }
-        let is_grapheme_start = |character: &&Character| character.grapheme_start;
-        let graphemes = 1 + characters[1..].iter().filter(is_grapheme_start).count();
+        let graphemes = 1 + characters[1..]
+            .iter()
+            .map(|character| u32::from(character.grapheme_start))
+            .sum::<u32>();
         // The number of the cluster's graphemes that end at or before the current character.
-        let mut grapheme = 0;
+        let mut grapheme = 0_u32;
         for (i, character) in characters.iter().enumerate().skip(1) {
-            grapheme += usize::from(character.grapheme_start);
+            grapheme += u32::from(character.grapheme_start);
             let is_opportunity = if emergency {
                 character.grapheme_start
             } else {
