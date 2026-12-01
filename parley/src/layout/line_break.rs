@@ -806,6 +806,9 @@ impl BreakerState {
     /// The whole newline atom goes on the line (e.g., both clusters of a CRLF).
     ///
     /// This is only used for forced breaks, so we don't inline it into the breaker's loop.
+    ///
+    /// Note this only works for newline atoms: it assumes the atom has zero advance and doesn't
+    /// take spacing, which is only guaranteed for newlines.
     #[inline(never)]
     fn append_newline_atom_to_line<B: Brush>(
         &mut self,
