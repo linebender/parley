@@ -250,13 +250,7 @@ impl AsciiLineBreakTableBuilder {
                 len += 1;
                 len - 1
             };
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "TODO: fix this (`N` should be `u8`, or `row_of` should contain `usize`)"
-            )]
-            {
-                row_of[b] = r as u8;
-            }
+            row_of[b] = r as u8;
             b += 1;
         }
 
