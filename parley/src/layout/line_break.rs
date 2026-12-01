@@ -557,11 +557,17 @@ struct PrevBoundaryState {
     floated_box_idx: usize,
     state: LineState,
     /// The advance at which the line ends if this opportunity is taken (without taking further
-    /// reshaping into account). This decides whether the opportunity fits.
+    /// reshaping into account). We take the last opportunity whose positions fits.
     ///
-    /// For opportunities inside shaped clusters this is an estimate. `state.x` will include the
-    /// advance of that whole cluster, which is what the reshaped line's advance delta is relative
-    /// to (see [`Reshaper`](Reshaper#advances)).
+    /// For opportunities inside shaped clusters this is an estimate (see
+    /// [`BreakerState::mark_break_opportunity_inside_shaped_cluster`]). This only decides which
+    /// opportunities are tried: the line after reshaping also has to fit (see
+    /// [`BreakLines::overflows_once_reshaped`]). In other words, if this is under-estimating, we'll
+    /// notice after reshaping and break the line again one opportunity earlier. If this is
+    /// over-estimating, we may end up breaking one opportunity too early.
+    ///
+    /// `state.x` will include the advance of that whole cluster, which is what the reshaped line's
+    /// advance delta is relative to (see [`Reshaper`](Reshaper#advances)).
     position: f32,
     /// Length of [`BreakerState::contributed`] at this opportunity.
     contributed_len: usize,
