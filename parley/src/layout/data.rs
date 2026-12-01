@@ -184,7 +184,6 @@ impl LineItemData {
 
     /// This item's shaped clusters.
     #[inline(always)]
-    #[expect(clippy::cast_possible_truncation, reason = "deferred")]
     pub(crate) fn slice<'a, B: Brush>(&self, data: &'a LayoutData<B>) -> ShapedSlice<'a> {
         match self.reshaped_run {
             Some(reshaped_run) => data.reshaped.run_slice(&data.shaped_text, reshaped_run),
@@ -332,7 +331,6 @@ impl<B: Brush> LayoutData<B> {
     /// Processes a shaped run into [`RunData`].
     ///
     /// `char_styles` are the style indices of the text's characters.
-    #[expect(clippy::cast_possible_truncation, reason = "deferred")]
     pub(crate) fn process_shaped_run(
         &mut self,
         shaped_run_idx: usize,

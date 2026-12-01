@@ -20,7 +20,6 @@
 //!     snapshots by topic.
 
 #![allow(missing_docs, reason = "we don't need docs for testing")]
-#![allow(clippy::cast_possible_truncation, reason = "not critical for testing")]
 
 mod basic;
 mod content_widths;

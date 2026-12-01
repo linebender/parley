@@ -347,10 +347,6 @@ impl CharacterFlags {
     ) -> Self {
         // TODO: Defer to ICU4X properties (see: https://docs.rs/icu/latest/icu/properties/props/struct.Emoji.html).
         let is_emoji = matches!(source_char as u32, 0x1F600..=0x1F64F | 0x1F300..=0x1F5FF | 0x1F680..=0x1F6FF | 0x2600..=0x26FF | 0x2700..=0x27BF);
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "`len_utf8` is between 1 and 4 inclusive"
-        )]
         let len_utf8 = source_char.len_utf8() as u8;
         Self(
             (len_utf8 - 1)

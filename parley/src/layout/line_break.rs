@@ -866,7 +866,6 @@ impl BreakerState {
     ///
     /// This points [`Self::cluster_idx`] and the line's `clusters.end` at the first source shaped
     /// cluster starting at or after that position.
-    #[expect(clippy::cast_possible_truncation, reason = "deferred")]
     fn leave_reshaped_start(&mut self, shaped_text: &ShapedText) {
         let line = &mut self.line;
         let clusters = &shaped_text.shaped_clusters()[line.clusters.start as usize..];
@@ -1841,7 +1840,6 @@ impl<B: Brush> Drop for BreakLines<'_, B> {
     }
 }
 
-#[expect(clippy::cast_possible_truncation, reason = "deferred")]
 fn commit_line<B: Brush>(
     layout: &mut Layout<B>,
     reshaper: &mut Reshaper,
@@ -2120,7 +2118,6 @@ fn reshape_line(
 /// Whether a line edge at character index `char` needs reshaping. `cluster` is the first shaped
 /// cluster starting at or after `char`.
 #[inline(always)]
-#[expect(clippy::cast_possible_truncation, reason = "deferred")]
 fn edge_is_unsafe_to_break(shaped_text: &ShapedText, char: u32, cluster: u32) -> bool {
     match shaped_text.shaped_clusters().get(cluster as usize) {
         Some(c) => c.chars_range().start != char || !c.is_safe_to_break_before(),

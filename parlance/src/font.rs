@@ -106,10 +106,6 @@ impl fmt::Display for FontWeight {
             return f.write_str("bold");
         }
 
-        #[allow(
-            clippy::cast_possible_truncation,
-            reason = "Truncation is only used when the cast is lossless (checked)."
-        )]
         let int_value = self.0 as i32;
         if self.0 == int_value as f32 {
             write!(f, "{int_value}")
@@ -262,11 +258,6 @@ impl Default for FontWidth {
 impl fmt::Display for FontWidth {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let value = self.0 * 1000.0;
-
-        #[allow(
-            clippy::cast_possible_truncation,
-            reason = "The integer keyword mapping is only used when the cast is lossless (checked)."
-        )]
         let int_value = value as i32;
 
         if value == int_value as f32 {

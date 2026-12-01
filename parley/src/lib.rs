@@ -112,7 +112,6 @@
 #![expect(
     missing_debug_implementations,
     clippy::allow_attributes_without_reason,
-    clippy::cast_possible_truncation,
     clippy::missing_assert_message,
     reason = "Deferred"
 )]

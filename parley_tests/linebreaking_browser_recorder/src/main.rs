@@ -113,10 +113,6 @@ async fn run() -> Result<(), JsValue> {
 fn collect(case: &Case, measurer: &HtmlElement, document: &Document) -> Record {
     let text = &case.text;
     // We floor here arbitrarily; we just need some mapping from the initial width to the subpixel width.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "Reasonable initial width values and floor means this will never truncate.."
-    )]
     let initial_width_subpixels = (f64::from(case.initial_width) * SUBPIXELS_PER_PX).floor() as i64;
 
     measurer
@@ -171,10 +167,6 @@ fn collect(case: &Case, measurer: &HtmlElement, document: &Document) -> Record {
 /// Use `range` to find the y-position of the character at the given UTF-16 `index` within the `node`.
 ///
 /// `node` must be a text node.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "text lengths are tiny, far inside u32"
-)]
 fn char_top(range: &Range, node: &Node, index: usize) -> f64 {
     range.set_start(node, index as u32).unwrap();
     range.set_end(node, index as u32 + 1).unwrap();

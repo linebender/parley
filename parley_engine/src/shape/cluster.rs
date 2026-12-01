@@ -398,7 +398,6 @@ impl CharCluster {
     /// `code_unit_offset_in_string` must be the byte offset of the grapheme's first character in the
     /// source string. When this method returns, its value is the byte offset just past the end of
     /// the grapheme in the source string.
-    #[expect(clippy::cast_possible_truncation, reason = "Deferred")]
     #[inline]
     pub(crate) fn fill(
         &mut self,
@@ -516,7 +515,6 @@ impl Form {
     }
 
     #[inline(always)]
-    #[expect(clippy::cast_possible_truncation, reason = "Deferred")]
     fn setup(&mut self) {
         self.map_len = self
             .chars()
