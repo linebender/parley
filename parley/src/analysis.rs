@@ -55,6 +55,7 @@ pub(crate) fn analyze_text<B: Brush>(
         break_spaces: &lcx.break_spaces,
         line_break_override,
         inline_objects: &lcx.inline_objects,
+        grapheme_segmentation_resets: &lcx.shaping_splits,
     };
     lcx.analyzer
         .analyze(text, &options, &mut lcx.analysis, data_sources);

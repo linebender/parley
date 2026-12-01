@@ -60,6 +60,8 @@ pub(crate) struct Itemizer<'a> {
     /// If [`Self::bidi_levels`] is empty as a special case, this is the bidi level of each
     /// character.
     paragraph_bidi_level: BidiLevel,
+    /// The shaping boundaries not yet passed as byte indices in ascending order.
+    shaping_boundaries: &'a [usize],
 
     /// The running character offset of the last-processed item.
     current_char_offset: usize,
@@ -72,12 +74,25 @@ impl Analysis {
     ///
     /// The `text` passed in must be the same as used for producing the `self` analysis.
     ///
-    /// The text is divided into items produced by a predicate passed to [`Itemizer::next`] and
-    /// further divided into segments of constant bidi level and script.
+    /// The text is divided at `shaping_boundaries` (see
+    /// [`Shaper::shape_text`](crate::Shaper::shape_text)) and further divided into segments of
+    /// constant bidi level and script.
     ///
     /// Characters that don't have a particular script have their script resolved based on
     /// surrounding context (see [`Segment::script`]).
-    pub(crate) fn itemize<'a>(&'a self, text: &'a str) -> Itemizer<'a> {
+    pub(crate) fn itemize<'a>(
+        &'a self,
+        text: &'a str,
+        shaping_boundaries: &'a [usize],
+    ) -> Itemizer<'a> {
+        debug_assert!(
+            shaping_boundaries.is_sorted_by(|a, b| a < b)
+                && shaping_boundaries
+                    .iter()
+                    .all(|&index| text.is_char_boundary(index)),
+            "Shaping boundaries must be strictly ascending and on character boundaries of the text"
+        );
+
         let first_real_script = self
             .char_info()
             .iter()
@@ -90,6 +105,7 @@ impl Analysis {
             char_info: self.char_info(),
             bidi_levels: self.bidi_levels(),
             paragraph_bidi_level: self.paragraph_level(),
+            shaping_boundaries,
 
             current_char_offset: 0,
             current_script: first_real_script,
@@ -99,22 +115,8 @@ impl Analysis {
 
 impl Itemizer<'_> {
     /// Produce the next segment, if any.
-    ///
-    /// For consecutive characters where the bidi level and script are unchanging, the `split_after`
-    /// predicate is called with the growing item range, and can be used to split on additional
-    /// properties like shaping-relevant style changes (e.g., font size) or properties like
-    /// language.
-    ///
-    /// The predicate is given a range encoding the current item and considers whether to split
-    /// after that item based on the next character. Iff the predicate returns `true`, the text is
-    /// split after that item; i.e., given a range of `start..end`, the predicate controls whether
-    /// that item is now finished, or whether it is extended to include the character at `end` (at
-    /// which point the item spans `start..end+1`).
     #[inline]
-    pub(crate) fn next(
-        &mut self,
-        mut split_after: impl FnMut(TextRange) -> bool,
-    ) -> Option<Segment> {
+    pub(crate) fn next(&mut self) -> Option<Segment> {
         if self.char_info.is_empty() {
             // We're already finished.
             debug_assert!(
@@ -130,8 +132,6 @@ impl Itemizer<'_> {
         let start_byte_offset = self.char_indices.offset();
         let mut item_char_len = 0;
         loop {
-            let byte_offset = self.char_indices.offset();
-
             let bidi_level = if self.bidi_levels.is_empty() {
                 self.paragraph_bidi_level
             } else {
@@ -159,15 +159,11 @@ impl Itemizer<'_> {
                 break;
             }
 
-            if item_char_len > 0
-                && split_after(TextRange {
-                    byte_range: Range::from(start_byte_offset..byte_offset),
-                    char_range: Range::from(
-                        self.current_char_offset..self.current_char_offset + item_char_len,
-                    ),
-                })
-            {
-                break;
+            if self.shaping_boundaries.first() == Some(&self.char_indices.offset()) {
+                self.shaping_boundaries = &self.shaping_boundaries[1..];
+                if item_char_len > 0 {
+                    break;
+                }
             }
 
             self.char_indices.next().expect("The passed in `text` was not of the same length as the text used to generate `Analysis`");
@@ -242,8 +238,8 @@ mod tests {
 
     fn items(text: &str) -> Vec<Segment> {
         let analysis = analyze(text);
-        let mut itemizer = analysis.itemize(text);
-        core::iter::from_fn(|| itemizer.next(|_| false)).collect()
+        let mut itemizer = analysis.itemize(text, &[]);
+        core::iter::from_fn(|| itemizer.next()).collect()
     }
 
     #[test]
@@ -274,12 +270,11 @@ mod tests {
     }
 
     #[test]
-    fn predicate() {
+    fn shaping_boundary() {
         let text = "abcdef";
         let analysis = analyze(text);
-        let mut itemizer = analysis.itemize(text);
-        let items: Vec<_> =
-            core::iter::from_fn(|| itemizer.next(|range| range.char_range.end == 3)).collect();
+        let mut itemizer = analysis.itemize(text, &[3]);
+        let items: Vec<_> = core::iter::from_fn(|| itemizer.next()).collect();
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].range.byte_range, (0..3).into());
         assert_eq!(items[0].range.char_range, (0..3).into());
