@@ -38,7 +38,6 @@ parlance = { version = "0.1.1", default-features = false, path = "parlance" }
 fontique = { version = "0.13.0", default-features = false, path = "fontique" }
 parley = { version = "0.13.0", default-features = false, path = "parley" }
 parley_data = { version = "0.13.0", path = "parley_data", default-features = false }
-parley_data_gen = { path = "parley_data_gen" }
 parley_dev = { default-features = false, path = "parley_dev" }
 parley_engine = { version = "0.13.0", default-features = false, path = "parley_engine" }
 parley_emoji = { version = "0.13.0", default-features = false, path = "parley_emoji" }
@@ -68,7 +67,6 @@ read-fonts = { version = "0.47.0", default-features = false }
 skrifa = { version = "0.50.0", default-features = false }
 smallvec = "1.16.2"
 swash = { version = "0.2.10", default-features = false }
-vello_common = { version = "0.2.0", default-features = false }
 vello_cpu = { version = "0.2.0", default-features = false, features = ["u8_pipeline"] }
 
 [workspace.lints]
