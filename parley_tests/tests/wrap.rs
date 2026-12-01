@@ -177,7 +177,8 @@ fn reshaped_lines_measure_as_shaped_alone() {
 ///
 /// Line height should come from the characters that are actually on it.
 ///
-/// Compare in a browser (and as of writing, 2026-11-27, :
+/// Compare in a browser (but note that as of writing on 2026-11-27 Gecko and Blink have some
+/// issues, see <https://github.com/linebender/parley/pull/996>):
 ///
 /// ```
 /// <style>
@@ -188,9 +189,6 @@ fn reshaped_lines_measure_as_shaped_alone() {
 /// <div style="width: 10px; overflow-wrap: anywhere;">ffi</div>
 /// <div style="width: 15px; word-break: break-all;">fifi</div>
 /// ```
-///
-/// Blink gives the same lines and line heights. In the first case its "f" line is as wide as the
-/// whole ligature, as it doesn't reshape a ligature that a `span` boundary runs through.
 #[test]
 fn wrap_inside_ligature() {
     let mut env = TestEnv::new(test_name!(), None);
