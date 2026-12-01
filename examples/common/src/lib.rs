@@ -3,11 +3,7 @@
 
 //! Shared layout config, building, and output path for `vello_cpu_render` and `vello_hybrid_render`.
 
-#![expect(
-    clippy::cast_possible_truncation,
-    missing_docs,
-    reason = "Example support - not needed."
-)]
+#![expect(missing_docs, reason = "Example support - not needed.")]
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;

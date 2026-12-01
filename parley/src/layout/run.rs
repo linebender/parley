@@ -38,7 +38,6 @@ impl<B: Brush> Clone for Run<'_, B> {
 }
 
 impl<'a, B: Brush> Run<'a, B> {
-    #[expect(clippy::cast_possible_truncation, reason = "deferred")]
     pub(crate) fn new(
         layout: &'a Layout<B>,
         line_index: u32,

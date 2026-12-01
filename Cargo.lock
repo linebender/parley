@@ -3681,7 +3681,6 @@ version = "0.1.0"
 dependencies = [
  "image",
  "parley",
- "skrifa 0.50.0",
  "swash",
 ]
 

@@ -85,7 +85,6 @@ impl ReshapedText {
 
     /// Mark the current state, which you can truncate back to using [`Self::truncate`].
     #[inline(always)]
-    #[expect(clippy::cast_possible_truncation, reason = "Deferred")]
     pub fn mark(&self) -> ReshapedTextMark {
         ReshapedTextMark {
             runs_len: self.runs.len() as u32,
@@ -131,7 +130,6 @@ impl ReshapedText {
     }
 
     /// Append copies of `other`'s runs, returning the index of the first.
-    #[expect(clippy::cast_possible_truncation, reason = "Deferred")]
     fn extend_from(&mut self, other: &Self) -> u32 {
         let first_run = self.runs.len() as u32;
         let clusters_start = self.shaped_clusters.len() as u32;
@@ -527,7 +525,6 @@ impl Reshaper {
     /// characters than the line has (unless the line is empty, in which case the edits are
     /// dropped).
     #[inline]
-    #[expect(clippy::cast_possible_truncation, reason = "Deferred")]
     pub fn line<'e>(
         &mut self,
         text: &str,
@@ -663,7 +660,6 @@ impl Reshaper {
     /// Reshape the start of a line at `line_start_char` with the given `edit`.
     ///
     /// With a `line_end`, returns `None` if the reshaped start and end would overlap.
-    #[expect(clippy::cast_possible_truncation, reason = "Deferred")]
     fn reshape_line_start<'e>(
         &mut self,
         text: &str,
@@ -811,7 +807,6 @@ impl Reshaper {
     /// Reshape the end of a line at `line_end_char` with the given `edit`.
     ///
     /// With a `line_start`, returns `None` if the reshaped start and end would overlap.
-    #[expect(clippy::cast_possible_truncation, reason = "Deferred")]
     fn reshape_line_end<'e>(
         &mut self,
         text: &str,
@@ -941,7 +936,6 @@ impl Reshaper {
     }
 
     /// Reshape the whole line from `start` to `end` as one piece.
-    #[expect(clippy::cast_possible_truncation, reason = "Deferred")]
     fn reshape_whole_line<'e>(
         &mut self,
         text: &str,
@@ -1073,7 +1067,6 @@ impl Reshaper {
     /// Returns the new run's index in [`ReshapedText::runs`].
     ///
     /// `start_edit` and `end_edit` edit the first and last characters of `chars`.
-    #[expect(clippy::cast_possible_truncation, reason = "Deferred")]
     fn reshape(
         &mut self,
         text: &str,

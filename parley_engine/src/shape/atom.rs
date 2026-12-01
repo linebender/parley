@@ -244,7 +244,6 @@ impl<'a> ShapedSlice<'a> {
     /// To start walking from the returned atom, call [`Atom::cursor_before`] or
     /// [`Atom::cursor_after`].
     #[inline]
-    #[expect(clippy::cast_possible_truncation, reason = "deferred")]
     pub fn atom_at_char(&self, char_index: u32) -> Option<Atom<'a>> {
         let shaped_clusters =
             &self.shaped_clusters[self.clusters.start as usize..self.clusters.end as usize];
@@ -272,7 +271,6 @@ impl<'a> ShapedSlice<'a> {
     /// To start walking from the returned atom, call [`Atom::cursor_before`] or
     /// [`Atom::cursor_after`].
     #[inline]
-    #[expect(clippy::cast_possible_truncation, reason = "deferred")]
     pub fn atom_at_text_byte(&self, text_byte: u32) -> Option<Atom<'a>> {
         let shaped_clusters =
             &self.shaped_clusters[self.clusters.start as usize..self.clusters.end as usize];
