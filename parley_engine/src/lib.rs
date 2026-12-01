@@ -69,6 +69,7 @@
 //!     text,
 //!     &analysis,
 //!     &char_style_indices,
+//!     &[], // No shaping boundaries.
 //!     Selector,
 //!     false, // Don't produce safe-to-concat flags.
 //!     &mut shaped_text,

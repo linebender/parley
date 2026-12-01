@@ -133,6 +133,28 @@ pub struct AnalysisOptions<'a> {
     /// [css-atomic-inline]: https://www.w3.org/TR/css-display-3/#atomic-inline
     /// [uax-14-lb20]: https://unicode.org/reports/tr14/#LB20
     pub inline_objects: &'a [InlineObject],
+
+    /// Byte indices in the source text at which to restart grapheme segmentation.
+    ///
+    /// It can be useful to reset grapheme segmentation at the same positions where you introduce
+    /// shaping boundaries in [`Shaper::shape_text`][crate::Shaper::shape_text].
+    ///
+    /// For example, when text contains three [regional indicator symbols][ris], the first two
+    /// symbols are a single grapheme and may shape into an emoji. With a shaping boundary after the
+    /// first symbol, it is instead the second and third symbols that may shape into an emoji.
+    /// Without a grapheme segmentation reset, the first two symbols then still form a single
+    /// grapheme spanning the shaping boundary, while it is the second and third symbols that have
+    /// formed a single shaped cluster.
+    ///
+    /// With a grapheme segmentation reset at the same position, the first symbol forms its own
+    /// grapheme, and the second and third symbols will be seen as a single grapheme, matching
+    /// shaping.
+    ///
+    /// These indices must be in strictly ascending order, and must be on character boundaries of
+    /// the text.
+    ///
+    /// [ris]: https://www.unicode.org/Public/18.0.0/charts/nameslist/1f100/
+    pub grapheme_segmentation_resets: &'a [usize],
 }
 
 /// An inline object in the source text, see [`AnalysisOptions::inline_objects`].
@@ -177,6 +199,10 @@ impl core::fmt::Debug for AnalysisOptions<'_> {
             .field("line_break", &self.line_break)
             .field("break_spaces", &self.break_spaces)
             .field("inline_objects", &self.inline_objects)
+            .field(
+                "grapheme_segmentation_resets",
+                &self.grapheme_segmentation_resets,
+            )
             .finish_non_exhaustive()
     }
 }

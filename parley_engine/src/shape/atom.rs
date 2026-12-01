@@ -1033,6 +1033,7 @@ mod tests {
             text,
             &analysis,
             &char_style_indices,
+            &[],
             SingleFont { font },
             false,
             &mut shaped,
