@@ -174,6 +174,23 @@ fn style_letter_spacing_ignores_default_ignorables() {
     }
 }
 
+/// <https://www.w3.org/TR/css-text-4/#cursive-tracking>
+#[test]
+fn style_letter_spacing_cursive() {
+    let mut env = TestEnv::new(test_name!(), None);
+
+    // \u{0640} is Tatweel, which is "common"
+    let text = "م\u{0640}رحباً، بالعالم\nمرحباً hello";
+
+    let mut builder = env.ranged_builder(text);
+    builder.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(1.5)));
+    builder.push_default(StyleProperty::LetterSpacing(10.0));
+
+    let mut layout = builder.build(text);
+    layout.break_all_lines(None);
+    env.check_layout_snapshot(&layout);
+}
+
 // ============================================================================
 // WordSpacing Tests
 // ============================================================================
