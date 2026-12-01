@@ -812,7 +812,6 @@ impl BreakerState {
         slice: ShapedSlice<'_>,
         first: u32,
         data: &LayoutData<B>,
-        is_word_separator: bool,
     ) {
         let clusters = slice.shaped_clusters_in(first..slice.shaped_clusters_range().end);
         for (cluster_idx, cluster) in (first..).zip(clusters) {
@@ -825,7 +824,8 @@ impl BreakerState {
                 self.line.x,
                 slice.characters_in(cluster.chars_range()),
                 data,
-                is_word_separator && cluster_idx == first,
+                // Newlines are not word separators.
+                false,
             );
         }
     }
@@ -1344,7 +1344,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                             slice,
                             cluster_idx,
                             &self.layout.data,
-                            is_separator,
                         );
                         return self.start_new_line(
                             BreakReason::Explicit,
