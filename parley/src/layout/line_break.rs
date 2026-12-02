@@ -1775,11 +1775,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
 
         line.metrics.line_height = line_height;
 
-        if line.item_range.is_empty() {
-            let text_len = self.layout.data.text.len();
-            line.text_range = Range::from(text_len..text_len);
-        }
-
         // Whether metrics should be quantized to pixel boundaries
         let quantize = self.layout.data.quantize;
 
@@ -2006,9 +2001,6 @@ fn commit_line<B: Brush>(
     let start_item_idx = lines.line_items.len();
 
     // Iterate over the items to commit
-    let mut committed_text_run = false;
-    // The line's source text range, as the union of the ranges of the text runs committed to it.
-    let mut text_range = (usize::MAX, 0);
     // Mark line as needing bidi re-ordering if it contains any runs with non-zero bidi level
     // (zero is the default level, so this is equivalent to marking lines that have multiple levels)
     let mut needs_reorder = false;
@@ -2027,17 +2019,12 @@ fn commit_line<B: Brush>(
             lines: &mut LineLayout,
             run_idx: usize,
             reshaped_run: u32,
-            text_range: &mut (usize, usize),
-            committed_text_run: &mut bool,
             needs_reorder: &mut bool,
             has_spacing: &mut bool,
         ) {
             let bidi_level = data.shaped_text.runs()[run_idx].bidi_level;
             let slice = data.reshaped.run_slice(&data.shaped_text, reshaped_run);
             let item_text_range = slice.text_byte_range(slice.char_range());
-            text_range.0 = text_range.0.min(item_text_range.start);
-            text_range.1 = text_range.1.max(item_text_range.end);
-            *committed_text_run = true;
             *needs_reorder |= bidi_level != BidiLevel::new(0);
             *has_spacing |= !data.runs[run_idx].spacing.is_zero();
             lines.line_items.push(LineItemData {
@@ -2061,8 +2048,6 @@ fn commit_line<B: Brush>(
                     lines,
                     run_idx,
                     reshaped_run,
-                    &mut text_range,
-                    &mut committed_text_run,
                     &mut needs_reorder,
                     &mut has_spacing,
                 );
@@ -2073,8 +2058,6 @@ fn commit_line<B: Brush>(
         }
 
         if !cluster_range.is_empty() {
-            committed_text_run = true;
-
             // Map the shaped cluster range to the source-text range.
             let slice = shaped_text.run_slice(run_idx as u32);
             let char_range = shaped_clusters[cluster_range.start as usize]
@@ -2084,11 +2067,6 @@ fn commit_line<B: Brush>(
                     .chars_range()
                     .end;
             let item_text_range = slice.text_byte_range(char_range);
-
-            // Compute the text range for the line
-            // Q: Can we not simplify this computation by assuming that items are in order?
-            text_range.0 = text_range.0.min(item_text_range.start);
-            text_range.1 = text_range.1.max(item_text_range.end);
             needs_reorder |= shaped_run.bidi_level != BidiLevel::new(0);
             has_spacing |= !layout.data.runs[run_idx].spacing.is_zero();
 
@@ -2111,8 +2089,6 @@ fn commit_line<B: Brush>(
                 lines,
                 run_idx,
                 reshaped_run,
-                &mut text_range,
-                &mut committed_text_run,
                 &mut needs_reorder,
                 &mut has_spacing,
             );
@@ -2148,6 +2124,15 @@ fn commit_line<B: Brush>(
     // hanging whitespace is not stretched by justification.
     let num_justification_opportunities = state.num_word_separators - hanging_opportunities;
 
+    // The line's text range runs from its first item's start to it's last item's end. Note these
+    // items are in logical order until we reorder them below.
+    let text_range = match &lines.line_items[start_item_idx..] {
+        [first, .., last] => first.text_range.start..last.text_range.end,
+        [item] => item.text_range.into(),
+        // A line without items is possible for empty text and text that ends in a forced break.
+        [] => layout.data.text.len()..layout.data.text.len(),
+    };
+
     // Reorder the items within the line (if required). Reordering is required if the line contains
     // a mix of bidi levels (a mix of LTR and RTL text)
     if needs_reorder && end_item_idx - start_item_idx > 1 {
@@ -2156,7 +2141,7 @@ fn commit_line<B: Brush>(
 
     lines.lines.push(LineData {
         item_range: Range::from(start_item_idx..end_item_idx),
-        text_range: Range::from(text_range.0..text_range.1),
+        text_range: Range::from(text_range),
         max_advance,
         break_reason,
         num_justification_opportunities,
@@ -2175,7 +2160,7 @@ fn commit_line<B: Brush>(
     });
 
     // Reset state for the new line
-    if committed_text_run {
+    if start_item_idx != end_item_idx {
         state.chars.start = state.chars.end;
         state.clusters.start = state.clusters.end;
     }
