@@ -340,7 +340,8 @@ impl ShapedText {
                     info.is_soft_wrap_opportunity(),
                     info.is_default_ignorable(),
                 )
-                .with_inline_object(info.is_inline_object()),
+                .with_inline_object(info.is_inline_object())
+                .with_bidi_reset_at_line_end(info.is_bidi_reset_at_line_end()),
                 grapheme_start: info.is_grapheme_start(),
             });
         }

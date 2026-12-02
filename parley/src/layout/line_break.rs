@@ -13,7 +13,7 @@ use parlance::BidiLevel;
 use crate::inline_box::{LayoutInlineBox, inline_object_box_index};
 use crate::layout::Style;
 use crate::layout::data::{AlignedSubtreeOffset, run_box_metrics};
-use crate::layout::spacing::{EffectiveSpacing, Justification, is_word_separator};
+use crate::layout::spacing::{EffectiveSpacing, Justification, Spacing, is_word_separator};
 use crate::layout::style_metrics::{BoxMetrics, StyleMetrics, inline_box_placement};
 use crate::layout::whitespace::{atom_hanging_advance, whitespace_hangs};
 use crate::layout::{BreakReason, Layout, LayoutData, LineData, LineItemData, LineMetrics, Run};
@@ -1820,6 +1820,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                     shaped_cluster_range: Range::from(cluster..cluster),
                     text_range: Range::from(text..text),
                     gaps_start: None,
+                    split_off_by_l1: false,
                     reshaped_run: None,
                 });
                 line.item_range = Range::from(run_index..run_index + 1);
@@ -2045,6 +2046,7 @@ fn commit_line<B: Brush>(
                 shaped_cluster_range: Range::from(slice.shaped_clusters_range()),
                 text_range: Range::from(item_text_range),
                 gaps_start: None,
+                split_off_by_l1: false,
                 reshaped_run: Some(reshaped_run),
             });
         }
@@ -2096,6 +2098,7 @@ fn commit_line<B: Brush>(
                 shaped_cluster_range: cluster_range,
                 text_range: Range::from(item_text_range),
                 gaps_start: None,
+                split_off_by_l1: false,
                 reshaped_run: None,
             });
         }
@@ -2115,6 +2118,11 @@ fn commit_line<B: Brush>(
             );
         }
     }
+
+    if needs_reorder {
+        reset_trailing_whitespace_bidi_levels(&layout.data, &mut lines.line_items, start_item_idx);
+    }
+
     // let end_run_idx = lines.line_items.last().map(|item| item.index).unwrap_or(0);
     let end_item_idx = lines.line_items.len();
 
@@ -2294,14 +2302,6 @@ fn hanging_whitespace<B: Brush>(
     let mut conditional_advance: Option<f32> = None;
 
     'items: for line_item in line_items.iter().rev() {
-        // Trailing whitespace can only hang if it ends up at the line's end edge after bidi
-        // reordering. We don't currently apply UAX #9 L1 (resetting trailing whitespace to
-        // paragraph level), so only logically-last items that match the paragraph level are
-        // guaranteed to be at that edge.
-        if line_item.bidi_level != layout.data.base_level {
-            break;
-        }
-
         let effective_spacing = EffectiveSpacing::new(
             layout.data.runs[line_item.index].spacing,
             Justification::NONE,
@@ -2309,8 +2309,26 @@ fn hanging_whitespace<B: Brush>(
         let slice = line_item.slice(&layout.data);
 
         for atom in slice.atoms_end().rev() {
-            let (hanging, all_hang) =
-                atom_hanging_advance(slice, &atom, &layout.data.styles, effective_spacing);
+            // When line breaking we measured the grapheme with its spacing as a whole. L1
+            // reordering may have split the grapheme, in which case we only apply spacing to its
+            // first part.
+            let continues_grapheme = line_item.split_off_by_l1 && atom.grapheme_continues_before();
+            let (hanging, all_hang) = atom_hanging_advance(
+                slice,
+                &atom,
+                &layout.data.styles,
+                if continues_grapheme {
+                    EffectiveSpacing::new(
+                        Spacing {
+                            word: 0.,
+                            letter: 0.,
+                        },
+                        Justification::NONE,
+                    )
+                } else {
+                    effective_spacing
+                },
+            );
             let whitespace = atom.shaped_clusters()[0].whitespace();
             if in_conditional_suffix && whitespace != Whitespace::Newline {
                 // The atom hangs from its logical end, so use the last cluster's style to
@@ -2336,7 +2354,7 @@ fn hanging_whitespace<B: Brush>(
             // Justification can't stretch within an atom, so it stops at the start of the
             // last atom that hangs in its entirety or only partially.
             justification_end_char = atom.char_range().start;
-            if is_word_separator(whitespace) {
+            if !continues_grapheme && is_word_separator(whitespace) {
                 hanging_opportunities += 1;
             }
             if !all_hang {
@@ -2354,6 +2372,63 @@ fn hanging_whitespace<B: Brush>(
         justification_end_char,
         hanging_opportunities,
     )
+}
+
+/// Resets the bidi level of the whitespace ending the line made up of `line_items[start..]` to the
+/// paragraph level, following [UAX #9 rule L1][l1].
+///
+/// Bidi reordering will then place that whitespace at the line's end edge.
+///
+/// As an edge case, this can cause graphemes to be torn apart: for example, a prepend character and
+/// whitespace are a grapheme, but may end up visually discontiguous after applying L1. We also
+/// don't reshape after this, which technically can cause characters to be kerned against whitespace
+/// that's no longer there, and which also means we do not break shaped clusters (so in the rare
+/// case only some of a shaped cluster's characters need to be reset, we reset none of them).
+///
+/// `line_items[start..]` must be in logical order.
+///
+/// [l1]: https://www.unicode.org/reports/tr9/#L1
+#[inline(never)]
+#[expect(clippy::cast_possible_truncation, reason = "deferred")]
+fn reset_trailing_whitespace_bidi_levels<B: Brush>(
+    data: &LayoutData<B>,
+    line_items: &mut Vec<LineItemData>,
+    start: usize,
+) {
+    let base_level = data.base_level;
+    if (line_items[start..].iter()).all(|item| item.bidi_level == base_level) {
+        return;
+    }
+    for idx in (start..line_items.len()).rev() {
+        let item = &line_items[idx];
+        let slice = item.slice(data);
+        let clusters = slice.shaped_clusters();
+        let is_reset = |cluster: &&ShapedCluster| {
+            (slice.characters_in(cluster.chars_range()).iter())
+                .all(|character| character.flags.is_bidi_reset_at_line_end())
+        };
+        let content_len = clusters.len() - clusters.iter().rev().take_while(is_reset).count();
+        if content_len == 0 {
+            // The whole item is whitespace, so whitespace before it ends the line as well.
+            line_items[idx].bidi_level = base_level;
+            continue;
+        }
+        if content_len < clusters.len() && item.bidi_level != base_level {
+            let split = item.shaped_cluster_range.start + content_len as u32;
+            let text = slice
+                .text_byte_range(clusters[content_len].chars_range())
+                .start;
+            let mut whitespace = item.clone();
+            whitespace.bidi_level = base_level;
+            whitespace.split_off_by_l1 = !clusters[content_len].is_grapheme_start();
+            whitespace.shaped_cluster_range.start = split;
+            whitespace.text_range.start = text;
+            line_items[idx].shaped_cluster_range.end = split;
+            line_items[idx].text_range.end = text;
+            line_items.insert(idx + 1, whitespace);
+        }
+        return;
+    }
 }
 
 /// Reorder items within line according to the bidi levels of the items

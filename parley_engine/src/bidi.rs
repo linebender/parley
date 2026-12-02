@@ -735,8 +735,12 @@ const BIDI_MASK: u32 = EXPLICIT_MASK
     | mask(BidiClass::RightToLeft)
     | mask(BidiClass::ArabicLetter)
     | mask(BidiClass::ArabicNumber);
-const _RESET_MASK: u32 =
-    ISOLATE_MASK | mask(BidiClass::PopDirectionalIsolate) | mask(BidiClass::WhiteSpace);
+const RESET_MASK: u32 = ISOLATE_MASK
+    | REMOVED_BY_X9_MASK
+    | mask(BidiClass::PopDirectionalIsolate)
+    | mask(BidiClass::WhiteSpace)
+    | mask(BidiClass::SegmentSeparator)
+    | mask(BidiClass::ParagraphSeparator);
 
 fn is_isolate_initiator(ty: BidiClass) -> bool {
     mask(ty) & ISOLATE_MASK != 0
@@ -746,8 +750,15 @@ pub(crate) fn is_removed_by_x9(ty: BidiClass) -> bool {
     mask(ty) & REMOVED_BY_X9_MASK != 0
 }
 
-pub(crate) fn _is_reset(ty: BidiClass) -> bool {
-    mask(ty) & _RESET_MASK != 0
+/// Whether [UAX #9 rule L1][l1] resets characters of this class to the paragraph level when they
+/// are part of the whitespace ending a line.
+///
+/// Following [UAX #9 § 5.2][retaining], this includes the characters removed by rule X9.
+///
+/// [l1]: https://www.unicode.org/reports/tr9/#L1
+/// [retaining]: https://www.unicode.org/reports/tr9/#Retaining_Explicit_Formatting_Characters
+pub(crate) fn is_reset_at_line_end(ty: BidiClass) -> bool {
+    mask(ty) & RESET_MASK != 0
 }
 
 fn find_limit(types: &[BidiClass], offset: usize, ty: BidiClass) -> usize {

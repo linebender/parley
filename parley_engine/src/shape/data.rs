@@ -362,6 +362,8 @@ impl CharacterFlags {
     const INLINE_OBJECT: u8 = 1 << 5;
     /// Whether the character has the `Default_Ignorable_Code_Point` unicode property.
     const DEFAULT_IGNORABLE: u8 = 1 << 6;
+    /// Whether UAX #9 rule L1 resets the character's bidi level at the end of a line.
+    const BIDI_RESET_AT_LINE_END: u8 = 1 << 7;
 
     #[inline(always)]
     pub(crate) fn new(
@@ -439,6 +441,33 @@ impl CharacterFlags {
                     0
                 },
         )
+    }
+
+    /// Returns these flags, marking whether the character is
+    /// [reset at the end of a line](Self::is_bidi_reset_at_line_end).
+    #[inline(always)]
+    #[must_use]
+    pub(crate) const fn with_bidi_reset_at_line_end(self, is_reset: bool) -> Self {
+        Self(
+            self.0 & !Self::BIDI_RESET_AT_LINE_END
+                | if is_reset {
+                    Self::BIDI_RESET_AT_LINE_END
+                } else {
+                    0
+                },
+        )
+    }
+
+    /// Returns if [UAX #9 rule L1][l1] resets this character to the paragraph's bidi level when it
+    /// is part of the whitespace ending a line.
+    ///
+    /// These are the whitespace, separator and isolate formatting characters, and the characters
+    /// removed by rule X9. Such a line's whitespace then ends up at the line's end edge.
+    ///
+    /// [l1]: https://www.unicode.org/reports/tr9/#L1
+    #[inline(always)]
+    pub fn is_bidi_reset_at_line_end(self) -> bool {
+        self.0 & Self::BIDI_RESET_AT_LINE_END != 0
     }
 
     /// Returns if the character stands in for an inline object.
