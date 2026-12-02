@@ -55,10 +55,6 @@ Parley does not hyphenate yet.
 - Fontique now has best-effort support for using the system fontconfig for font enumeration on NetBSD, DragonflyBSD, and OpenBSD. ([#977][] by [@nicoburns][])  
   As is already the case on Linux/FreeBSD, this can cause applications built with Fontique to fail to load on those systems if `fontconfig` is not present. This can be mitigated by enabling the `fontconfig-dlopen` feature to do runtime detection of `fontconfig`.
 
-#### Parlance
-
-- Added the `Synthesis` type, moved from Fontique. ([#958][] by [@nicoburns][])
-
 ### Changed
 
 #### Parley
@@ -1125,7 +1121,6 @@ This release has an [MSRV][] of 1.70.
 [#942]: https://github.com/linebender/parley/pull/942
 [#944]: https://github.com/linebender/parley/pull/944
 [#956]: https://github.com/linebender/parley/pull/956
-[#958]: https://github.com/linebender/parley/pull/958
 [#961]: https://github.com/linebender/parley/pull/961
 [#963]: https://github.com/linebender/parley/pull/963
 [#973]: https://github.com/linebender/parley/pull/973

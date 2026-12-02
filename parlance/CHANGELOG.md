@@ -12,6 +12,12 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV] of 1.88.
 
+## [0.1.2] - 2026-10-09
+
+### Added
+
+- Added the `Synthesis` type, moved from Fontique. ([#958][] by [@nicoburns][])
+
 ## [0.1.1] - 2026-10-09
 
 This release has an [MSRV] of 1.88.
@@ -62,7 +68,9 @@ It is developed as part of the Parley project but is intended to be widely usefu
 [#728]: https://github.com/linebender/parley/pull/728
 [#813]: https://github.com/linebender/parley/pull/813
 [#843]: https://github.com/linebender/parley/pull/843
+[#958]: https://github.com/linebender/parley/pull/958
 
-[Unreleased]: https://github.com/linebender/parley/compare/parlance-v0.1.1...HEAD
+[Unreleased]: https://github.com/linebender/parley/compare/parlance-v0.1.2...HEAD
+[0.1.2]: https://github.com/linebender/parley/compare/parlance-v0.1.1...parlance-v0.1.2
 [0.1.1]: https://github.com/linebender/parley/compare/parlance-v0.1.0...parlance-v0.1.1
 [0.1.0]: https://github.com/linebender/parley/compare/parlance-v0.0.0...parlance-v0.1.0
