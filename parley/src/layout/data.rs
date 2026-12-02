@@ -167,7 +167,7 @@ pub(crate) struct LineItemData {
     /// This item then starts with the rest of that grapheme. Note that this happens after line
     /// breaking, and when line breaking we measured the grapheme as a single atom, and applied
     /// [`Spacing`] to it only once. For a grapheme split by L1, that spacing is then only applied
-    /// to the grapheme's start; i.e., we don't add spacin if this field is `true`.
+    /// to the grapheme's start; i.e., we don't add spacing if this field is `true`.
     ///
     /// This field implies [`ShapedSlice::grapheme_continues_before`], but not the other way around:
     /// a line broken in the middle of a grapheme also has an item starting inside a grapheme, but
