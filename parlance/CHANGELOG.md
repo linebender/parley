@@ -10,13 +10,15 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 ## [Unreleased]
 
-This release has an [MSRV] of 1.88.
+This release has an [MSRV] of 1.96.
 
-## [0.1.2] - 2026-10-09
+## [0.1.2] - 2026-12-02
+
+This release has an [MSRV] of 1.96.
 
 ### Added
 
-- Added the `Synthesis` type, moved from Fontique. ([#958][] by [@nicoburns][])
+- The `Synthesis` type, moved from Fontique. ([#958][] by [@nicoburns][])
 
 ## [0.1.1] - 2026-10-09
 
