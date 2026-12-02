@@ -279,6 +279,7 @@ impl Cursor {
     pub fn geometry<B: Brush>(&self, layout: &Layout<B>, width: f32) -> BoundingBox {
         match self.visual_clusters(layout) {
             [Some(left), Some(right)] => {
+                // TODO: Check that this matches `Self::line` in all cross-line cases.
                 if left.is_end_of_line() {
                     if left.is_soft_line_break() {
                         let (cluster, at_end) = if left.is_rtl()
@@ -361,11 +362,8 @@ impl Cursor {
         }
     }
 
-    pub(crate) fn line<B: Brush>(self, layout: &Layout<B>) -> Option<(usize, Line<'_, B>)> {
-        // TODO: we're determining the line for the cursor through its rendered position. In case of
-        // extreme geometry (like zero line height), this won't work.
-        let geometry = self.geometry(layout, 0.0);
-        layout.line_for_offset(((geometry.y0 + geometry.y1) / 2.) as f32)
+    pub(crate) fn line<B: Brush>(self, layout: &Layout<B>) -> Option<Line<'_, B>> {
+        layout.line_for_byte_offset(self.index, self.affinity)
     }
 
     /// Returns the cluster that logically precedes this cursor, if any.

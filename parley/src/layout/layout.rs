@@ -7,8 +7,8 @@ use crate::InlineBox;
 use crate::layout::data::LayoutData;
 use crate::layout::style_metrics::StyleMetrics;
 use crate::layout::{
-    ContentWidths, SpanMetrics, Style, alignment::Alignment, alignment::AlignmentOptions,
-    line::Line, line_break::BreakLines,
+    Affinity, BreakReason, ContentWidths, SpanMetrics, Style, alignment::Alignment,
+    alignment::AlignmentOptions, line::Line, line_break::BreakLines,
 };
 use crate::style::Brush;
 
@@ -204,18 +204,9 @@ impl<B: Brush> Layout<B> {
     pub fn primary_caret(&self, byte_index: usize) -> Option<(Line<'_, B>, f32)> {
         let byte_index = byte_index.min(self.data.text.len());
 
-        // The last line starting at or before `byte_index`.
-        let index = self
-            .data
-            .lines
-            .partition_point(|line| line.text_range.start <= byte_index);
-        let line = self.get(index.checked_sub(1)?)?;
+        let line = self.line_for_byte_offset(byte_index, Affinity::Downstream)?;
 
-        let cluster_at = |byte_index| {
-            line.runs()
-                .find(|run| run.text_range().contains(&byte_index))?
-                .cluster_at_text_byte(byte_index)
-        };
+        let cluster_at = |byte_index| line.cluster_at_text_byte(byte_index);
         let before = byte_index.checked_sub(1).and_then(cluster_at);
         let after = cluster_at(byte_index);
         let [before_level, after_level] = [before, after]
@@ -306,23 +297,35 @@ impl<B: Brush> Layout<B> {
             .break_remaining(max_advance.unwrap_or(f32::MAX));
     }
 
-    /// Returns the index and `Line` object for the line containing the
-    /// given byte `index` in the source text.
-    pub(crate) fn line_for_byte_index(&self, index: usize) -> Option<(usize, Line<'_, B>)> {
-        let line_index = self
-            .data
-            .lines
-            .binary_search_by(|line| {
-                if index < line.text_range.start {
-                    Ordering::Greater
-                } else if index >= line.text_range.end {
-                    Ordering::Less
-                } else {
-                    Ordering::Equal
-                }
-            })
-            .ok()?;
-        Some((line_index, self.get(line_index)?))
+    /// Returns the `Line` containing the given byte offset in the source text.
+    ///
+    /// Offsets past the end of the text resolve to the last line.
+    pub(crate) fn line_for_byte_offset(
+        &self,
+        offset: usize,
+        affinity: Affinity,
+    ) -> Option<Line<'_, B>> {
+        let lines = &self.data.lines;
+        let mut line_index = lines
+            .partition_point(|line| line.text_range.start <= offset)
+            .checked_sub(1)?;
+        if affinity == Affinity::Upstream
+            && offset == lines[line_index].text_range.start
+            && let Some(prev) = line_index.checked_sub(1)
+            && matches!(
+                lines[prev].break_reason,
+                BreakReason::Regular | BreakReason::Emergency
+            )
+        {
+            line_index = prev;
+        }
+        self.get(line_index)
+    }
+
+    /// Returns the `Line` object for the line containing the given byte `index` in the source text.
+    pub(crate) fn line_for_byte_index(&self, index: usize) -> Option<Line<'_, B>> {
+        self.line_for_byte_offset(index, Affinity::Downstream)
+            .filter(|line| index < line.text_range().end)
     }
 
     /// Returns the index and `Line` object for the line containing the

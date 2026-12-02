@@ -259,12 +259,10 @@ impl Selection {
             return *self;
         }
         let line_limit = layout.len().saturating_sub(1);
-        let geometry = self.focus.geometry(layout, 0.0);
-        let line_index = layout
-            // TODO: we're determining the line for the cursor through its rendered position. In
-            // case of extreme geometry (like zero line height), this won't work.
-            .line_for_offset(((geometry.y0 + geometry.y1) / 2.) as f32)
-            .map(|(ix, _)| ix)
+        let line_index = self
+            .focus
+            .line(layout)
+            .map(|line| line.index as usize)
             .unwrap_or(line_limit);
         let new_line_index = line_index.saturating_add_signed(delta);
         if delta < 0 && line_index.checked_add_signed(delta).is_none() {
@@ -289,6 +287,8 @@ impl Selection {
             .unwrap_or_else(|| self.focus.geometry(layout, 0.0).x0 as f32);
         // Set the `y` to be in the middle of the line.
         let y = (line.metrics().block_max_coord + line.metrics().block_min_coord) / 2.;
+        // TODO: we're determining the line for the cursor through its rendered y position. In
+        // case of extreme geometry (like zero line height), this won't work.
         let new_focus = Cursor::from_point(layout, h_pos, y);
         let h_pos = Some(h_pos);
         if extend {
@@ -315,7 +315,7 @@ impl Selection {
     /// otherwise the new selection will be collapsed.
     #[must_use]
     pub fn line_start<B: Brush>(&self, layout: &Layout<B>, extend: bool) -> Self {
-        if let Some((_, line)) = self.focus.line(layout) {
+        if let Some(line) = self.focus.line(layout) {
             self.maybe_extend(
                 Cursor::from_byte_index(layout, line.text_range().start, Affinity::Downstream),
                 extend,
@@ -331,7 +331,8 @@ impl Selection {
     /// otherwise the new selection will be collapsed.
     #[must_use]
     pub fn hard_line_start<B: Brush>(&self, layout: &Layout<B>, extend: bool) -> Self {
-        if let Some((mut hard_line_start_index, line)) = self.focus.line(layout) {
+        if let Some(line) = self.focus.line(layout) {
+            let mut hard_line_start_index = line.index as usize;
             let mut result_byte_index = line.text_range().start;
             loop {
                 if hard_line_start_index == 0 {
@@ -368,7 +369,7 @@ impl Selection {
     /// otherwise the new selection will be collapsed.
     #[must_use]
     pub fn line_end<B: Brush>(&self, layout: &Layout<B>, extend: bool) -> Self {
-        if let Some((_, line)) = self.focus.line(layout) {
+        if let Some(line) = self.focus.line(layout) {
             let (index, affinity) = (line.break_reason() == BreakReason::Explicit)
                 .then(|| {
                     Cluster::from_byte_index(layout, line.text_range().end - 1)
@@ -388,7 +389,8 @@ impl Selection {
     /// otherwise the new selection will be collapsed.
     #[must_use]
     pub fn hard_line_end<B: Brush>(&self, layout: &Layout<B>, extend: bool) -> Self {
-        if let Some((mut hard_line_end_index, line)) = self.focus.line(layout) {
+        if let Some(line) = self.focus.line(layout) {
+            let mut hard_line_end_index = line.index as usize;
             let mut result_byte_index = line.text_range().end;
             // If we're already on the last line of the hard line, use that.
             if !matches!(line.break_reason(), BreakReason::Explicit) {
@@ -515,10 +517,13 @@ impl Selection {
             core::mem::swap(&mut start, &mut end);
         }
         let text_range = start.index..end.index;
-        let line_start_ix = start.line(layout).map(|(ix, _)| ix).unwrap_or(0);
+        let line_start_ix = start
+            .line(layout)
+            .map(|line| line.index as usize)
+            .unwrap_or(0);
         let line_end_ix = end
             .line(layout)
-            .map(|(ix, _)| ix)
+            .map(|line| line.index as usize)
             .unwrap_or(layout.len() + 1);
         for line_ix in line_start_ix..=line_end_ix {
             let Some(line) = layout.get(line_ix) else {
