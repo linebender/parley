@@ -15,7 +15,7 @@ use crate::{
     shape::{CharCluster, cache},
 };
 
-/// Shaping options for one unshaped run, returned by [`FontSelector::shape_options`].
+/// Shaping options for one font run, returned by [`FontSelector::shape_options`].
 ///
 /// Split the text via [`FontSelector::next_shaping_boundary`] wherever these options change independently of
 /// segment or font boundaries.
@@ -164,9 +164,9 @@ impl Shaper {
     /// This should be used to split when shaping-relevant styles and properties change (e.g. font size and
     /// language).
     ///
-    /// Each segment is then further split into 'unshaped runs', which are maximal slices of the segment
+    /// Each segment is then further split into 'font runs', which are maximal slices of the segment
     /// with a given font, resolved using [`FontSelector::select_font`].
-    /// These unshaped runs are shaped with the [`FontSelector::shape_options`], each producing one
+    /// These font runs are shaped with the [`FontSelector::shape_options`], each producing one
     /// [`ShapedRun`][crate::ShapedRun].
     ///
     /// `char_style_indices` holds per-character style indices; these are copied onto
@@ -522,9 +522,9 @@ pub(crate) fn script_to_harfrust(script: parlance::Script) -> harfrust::Script {
 ///
 /// [`Self::next_shaping_boundary`] is called first, then for each segment until that split:
 /// - Shaping calls [`Self::begin_segment`],
-/// - then [`Self::select_font`] is called to determine unshaped run boundaries (maximal
+/// - then [`Self::select_font`] is called to determine font run boundaries (maximal
 ///   spans with the same font).
-/// - For each unshaped run in the segment, [`Self::shape_options`] is used to get the options
+/// - For each font run in the segment, [`Self::shape_options`] is used to get the options
 ///   for that run.
 ///
 /// Note that there is no ordering guarantee between calls to `select_font` and `shape_options`.
@@ -577,7 +577,7 @@ pub trait FontSelector {
         cluster: &mut CharCluster,
     ) -> Option<FontInstanceRef<'_>>;
 
-    /// Get the options to shape the given unshaped run with.
+    /// Get the options to shape the given font run with.
     ///
     /// The run is within `segment`, and will be shaped with `font`.
     // TODO: we probably should allow users to pass in some data (like we allow passing
