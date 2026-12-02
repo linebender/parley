@@ -80,8 +80,6 @@ impl Analysis {
     }
 }
 
-// TODO: Properly document this crate's features, and point to this doc in the doc of [`complex-scripts`].
-// See https://github.com/linebender/parley/issues/773
 /// An external source of complex script dictionaries for line and word breaking in Parley.
 ///
 /// Some scripts require complex context dependent analysis to find word and line breaks, as their writing
