@@ -2376,8 +2376,8 @@ fn hanging_whitespace<B: Brush>(
 /// As an edge case, this can cause graphemes to be torn apart: for example, a prepend character and
 /// whitespace are a grapheme, but may end up visually discontiguous after applying L1. We also
 /// don't reshape after this, which technically can cause characters to be kerned against whitespace
-/// that's no longer there, and also means we do not break shaped clusters (so in the rare case a
-/// shaped cluster's characters need to be reset differently, we'll only move it whole).
+/// that's no longer there, and which also means we do not break shaped clusters (so in the rare
+/// case only some of a shaped cluster's characters need to be reset, we reset none of them).
 ///
 /// `line_items[start..]` must be in logical order.
 ///
