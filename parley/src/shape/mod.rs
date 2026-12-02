@@ -67,6 +67,10 @@ pub(crate) fn shape_text<'a, B: Brush>(
 
     // Merge font features with letter-spacing ligature suppression.
     //
+    // TODO: Do not suppress optional ligatures for cursive scripts - see
+    // <https://www.w3.org/TR/css-text-4/#cursive-tracking>. This should be done after
+    // <https://github.com/linebender/parley/pull/998> or equivalent.
+    //
     // TODO: This copy is slightly unfortunate (though solvable). It's required currently,
     // because the iterator providing `ShapeOptions` has to provide a borrowed `&'a [FontFeature]`,
     // which cannot be tied to the lifetime of the call to `Iterator::next`. What we'd need is a
@@ -200,7 +204,11 @@ pub(crate) fn shape_text<'a, B: Brush>(
             // we probably shouldn't itemize on them; we should just ensure we don't ligate if
             // they're non-zero).
             run_style,
-            Spacing::new(run_style.word_spacing, run_style.letter_spacing),
+            Spacing::new(
+                run_style.word_spacing,
+                run_style.letter_spacing,
+                shaped_run.script,
+            ),
             char_style_indices,
         );
     }

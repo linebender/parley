@@ -89,9 +89,26 @@ pub(crate) struct Spacing {
 }
 
 impl Spacing {
+    /// Create [`Spacing`] for a run shaped with `script`.
+    ///
+    /// Per [CSS Text 4 § 8.2.1][css-cursive-tracking], cursive scripts skip `letter-spacing`.
+    /// As a longer term TODO, we'd like to implement cursive elongation for these instead.
+    ///
+    /// [css-cursive-tracking]: https://www.w3.org/TR/css-text-4/#cursive-tracking
     #[inline(always)]
-    pub(crate) const fn new(word: f32, letter: f32) -> Self {
-        Self { word, letter }
+    pub(crate) const fn new(word: f32, letter: f32, script: parlance::Script) -> Self {
+        if script.is_cursive() {
+            Self {
+                // In Blink word separators in cursive runs still receive letter spacing.
+                // The spec itself is ambiguous - one could imagine that e.g. numerals
+                // or punctuation in arabic text should keep letter spacing. Similarly,
+                // the behaviour between runs of different scripts isn't clarified
+                word: word + letter,
+                letter: 0.,
+            }
+        } else {
+            Self { word, letter }
+        }
     }
 
     #[inline(always)]
