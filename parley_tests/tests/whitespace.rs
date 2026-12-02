@@ -421,7 +421,9 @@ fn trailing_whitespace_takes_paragraph_direction() {
     // is then at the line's end edge and hangs, also if it follows text of the other direction.
     //
     // A prepend character followed by a space forms a single grapheme. The space is split off it,
-    // hangs, and the grapheme's spacing gap is applied to the prepend character.
+    // hangs, and the grapheme's spacing gap is applied to the prepend character. Note that for
+    // cursive scripts we don't apply letter spacing, so in the Arabic case neither part of the
+    // grapheme gets a gap.
     for (name, text, direction, letter_spacing) in [
         ("arabic", "ببب ببب", BaseDirection::Ltr, 0.),
         ("latin", "aaa aaa", BaseDirection::Rtl, 0.),

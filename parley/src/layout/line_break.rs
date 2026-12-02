@@ -2318,7 +2318,13 @@ fn hanging_whitespace<B: Brush>(
                 &atom,
                 &layout.data.styles,
                 if continues_grapheme {
-                    EffectiveSpacing::new(Spacing::new(0., 0.), Justification::NONE)
+                    EffectiveSpacing::new(
+                        Spacing {
+                            word: 0.,
+                            letter: 0.,
+                        },
+                        Justification::NONE,
+                    )
                 } else {
                     effective_spacing
                 },
