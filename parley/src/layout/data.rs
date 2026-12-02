@@ -166,12 +166,17 @@ pub(crate) struct LineItemData {
     /// When there is no spacing or justification (i.e. no additional gaps), this is `None`.
     /// Note that this is only initialised during alignment.
     pub(crate) gaps_start: Option<u32>,
-    /// Whether this item was split off mid-atom from another item by bidi L1 reordering.
+    /// Whether bidi L1 reordering split this item off from the item logically before it, inside a
+    /// grapheme.
     ///
-    /// This happens when we tear a grapheme apart for bidi L1 reordering. Note that this happens
-    /// after line breaking, and when line breaking we measured the atom whole. In particular, we
-    /// measured any [`Spacing`] of a grapheme only once. After L1, we must still apply [`Spacing`]
-    /// only once for that grapheme, so we don't add it if this is `true`.
+    /// This item then starts with the rest of that grapheme. Note that this happens after line
+    /// breaking, and when line breaking we measured the grapheme as a single atom, and applied
+    /// [`Spacing`] to it only once. For a grapheme split by L1, that spacing is then only applied
+    /// to the grapheme's start; i.e., we don't add spacin if this field is `true`.
+    ///
+    /// This field implies [`ShapedSlice::grapheme_continues_before`], but not the other way around:
+    /// a line broken in the middle of a grapheme also has an item starting inside a grapheme, but
+    /// in that case, both pieces do get their own spacing.
     pub(crate) split_off_by_l1: bool,
     /// If `Some`, this is item is a reshaped run, and this is that run's index into
     /// [`LayoutData::reshaped`].
