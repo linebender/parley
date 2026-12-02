@@ -118,7 +118,7 @@ The following crate [feature flags](https://doc.rust-lang.org/cargo/reference/fe
 - `libm`: Use floating point implementations from [libm][].
   This is useful for `no_std` environments.
   However, note that the `libm` crate is not as efficient as the standard library.
-- `bytemuck`: Forwarded to [`parlance`][] which then implements traits from `bytemuck` on its types.
+- `bytemuck`: Forwarded to [`parlance`][parlance] which then implements traits from `bytemuck` on its types.
 - `system` (enabled by default): Enable support for system font backends.
   This also enables `std`.
 - `complex-scripts`: Enable dictionary-based line and word breaking for complex scripts (CJK, Thai, Khmer, Lao, Myanmar).
@@ -129,6 +129,7 @@ At least one of `std` and `libm` is required; `std` overrides `libm`.
 Note that Parley requires that an allocator is available (i.e. it uses [`alloc`][]).
 
 [libm]: https://crates.io/crates/libm
+[parlance]: https://crates.io/crates/parlance
 
 <!-- cargo-rdme end -->
 
