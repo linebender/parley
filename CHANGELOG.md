@@ -1096,6 +1096,7 @@ This release has an [MSRV][] of 1.70.
 [#878]: https://github.com/linebender/parley/pull/878
 [#879]: https://github.com/linebender/parley/pull/879
 [#881]: https://github.com/linebender/parley/pull/881
+[#886]: https://github.com/linebender/parley/pull/886
 [#887]: https://github.com/linebender/parley/pull/887
 [#889]: https://github.com/linebender/parley/pull/889
 [#892]: https://github.com/linebender/parley/pull/892
