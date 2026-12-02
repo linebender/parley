@@ -524,14 +524,12 @@ pub(crate) fn script_to_harfrust(script: parlance::Script) -> harfrust::Script {
 /// - Shaping calls [`Self::begin_segment`],
 /// - then [`Self::select_font`] is called to determine unshaped run boundaries (maximal
 ///   spans with the same font).
+/// - For each unshaped run in the segment, [`Self::shape_options`] is used to get the options
+///   for that run.
 ///
-/// Currently, [`Self::shape_options`] is then called eagerly for each unshaped run (i.e. once `select_font`
-/// returns a new font or reaches the end of the segment) but this is not guaranteed.
-/// However, this will be consistent within calls to `next_shaping_boundary`, so each call of `shape_options` between
-/// `next_shaping_boundary` calls will have a `run` in `prior_shaping_boundary..most_shaping_boundary`, starting at zero.
-///
-/// If you need greater guarantees about ordering of `shape_options` and `select_font`,
-/// please reach out on Zulip (we'd likely add an identifier you can associate between calls).
+/// Note that there is no ordering guarantee between calls to `select_font` and `shape_options`.
+// TODO: If/when we need greater guarantees about ordering between `shape_options` and `select_font`,
+// we'll probably add an identifier you can associate between calls.
 // TODO: this trait does more than select fonts, and should be renamed.
 pub trait FontSelector {
     /// Returns the offset at which to next force a segment boundary. This is the index of the
