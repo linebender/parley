@@ -2123,7 +2123,6 @@ fn commit_line<B: Brush>(
         reset_trailing_whitespace_bidi_levels(&layout.data, &mut lines.line_items, start_item_idx);
     }
 
-    // let end_run_idx = lines.line_items.last().map(|item| item.index).unwrap_or(0);
     let end_item_idx = lines.line_items.len();
 
     // Trailing whitespace under `WhiteSpaceCollapse::Preserve` directly preceding a forced break

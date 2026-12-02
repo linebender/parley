@@ -338,7 +338,6 @@ impl<'a> ShapedSlice<'a> {
         let cluster_idx = self.clusters.end.max(self.clusters.start + 1) - 1;
         Graphemes {
             slice: *self,
-            // char_range,
             char_idx: char_range.end,
             cluster_idx,
             partial_advance: self.partial_advance_at(cluster_idx),
