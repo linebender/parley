@@ -16,6 +16,74 @@ Every change to this file must be written by a human.
 
 This release has an [MSRV] of 1.96.
 
+## [0.14.0] - 2026-12-02
+
+This release has an [MSRV] of 1.96.
+
+### Added
+
+#### Parley
+
+- Line breaking now reshapes the lines, such that the correct glyphs and kerning are applied across breaks. ([#930][] by [@tomcur][])
+- `BreakLines::break_next_with_length` can now break at any character boundary. Breaking inside a ligature, for example, will reshape the resulting lines. ([#993][] by [@tomcur][])
+- Added `push_shaping_split` on the layout builders, to allow breaking ligatures at an arbitrary location within the text. ([#973][] by [@DJMcNab][])
+- StyleRunBuilder::push_modified_style` helper method to derive a style from an existing style ([#976][] by [@nicoburns][])
+- For bidirectional text, we now apply [UAX #9 L1 bidi reordering](https://www.unicode.org/reports/tr9/#L1) after line breaking. ([#1000][] by [@tomcur][])
+
+#### Parley Engine
+
+- Added support for reshaping of lines, including insertions and substitutions at line edges. ([#908][] by [@tomcur][], [#988][] by [@tomcur][])  
+  `Reshaper` reshapes glyphs at a line's start and end, e.g., when a line break falls within a ligature or cursive word. An `Edit` can be applied at a line's edges, such as inserting a hyphen or replacing characters (e.g., the Dutch "skiën" when broken across a line can be spelled as "ski-en").  `Reshaper::{measure_start, measure_end}` measure how breaking at a position would change the line's advance. Use `Reshaper::{line, push_line}` to form the line and commit it to a `ReshapedText`.
+- Added a `ShapedCluster::has_internal_soft_wrap_opportunity` flag. ([#995][] by [@tomcur][])
+- Added `CharInfo::is_bidi_rest_at_line_end`, indicating whether according to [UAX #9 L1](https://www.unicode.org/reports/tr9/#L1) the character's bidi level should be reset to the paragraph's when it's part of whitespace that ends the line. ([#1000][] by [@tomcur][])
+
+#### Fontique
+
+- Breaking change: Added `FontInfoOverride::unicode_range`, which can be used to limit font matching to specific ranges, like CSS Fonts 4's `unicode-range`. ([#956][] by [@tomcur][])  
+  Use `UnicodeRangeSet` to define such a set.
+- Fontique now has best-effort support for using the system fontconfig for font enumeration NetBSD, DragonflyBSD, and OpenBSD. ([#977][] by [@nicoburns][])  
+  As is already the case on Linux/FreeBSD, this can cause applications built with Fontique to fail to load on those system if `fontconfig` is not present. This can be mitigated by enabling the `fontconfig-dlopen` feature to do runtime detection of `fontconfig`.
+
+#### Parlance
+
+- Parlance: `Synthesis` type ([#958][] by [@nicoburns][])
+
+### Changed
+
+#### Parley
+
+- Breaking change: `InlineBoxKind` was dropped. `InlineBoxKind::CustomOutOfFlow` has been replaced by a separate `FloatedBox`. In CSS parlance, an `InlineBox` is now always an "atomic inline". ([#940][] by [@tomcur][])  
+  The old `InlineBoxKind::OutOfFlow` functionality has been replaced by `Layout::primary_caret`: those out-of-flow boxes used to simply mark an anchor in the text without impacting layout. `Layout::primary_caret` returns that position.
+
+  `Layout::inline_boxes` now only yields `InlineBox`; use `Layout::floated_boxes` for `FloatedBox`.
+
+  Floated boxes are no longer part of line output. E.g.,`Line::items()` doesn't yield them and `Run::index` is now contiguous. `BreakerState::append_inline_box_to_line` has been removed. Previously, that call allowed adding height to a line when an `InlineBoxKind::CustomOutOfFlow` was reached, though that wasn't intended usage. If you depended on that behavior, consider using a zero-width `InlineBox` instead.
+- BREAKING: `StyleRunBuilder::push_style` now takes a `parent: Option<u16>` parameter ([#976][] by [@nicoburns][])
+- BREAKING: `LayoutContext::style_run_builder` no longer has a `text` paremeter. This parameter is now passed to `StyleRunBuilder::build` / `StyleRunBuilder::build_into` instead. ([#976][] by [@nicoburns][])
+- Upgraded to read-fonts 0.47, skrifa 0.50, harfrust 0.16 ([#985][] by [@nicoburns][])
+- Breaking change: Upgraded to icu4x 2.4.x ([#986][] by [@nicoburns][])
+- Lines can now break at all soft wrap opportunities, including inside shaped clusters such as ligatures. ([#992][], [#996][] by [@tomcur][])  
+  Emergency breaks inside shaped clusters before graphemes are also taken, as well as soft wrap opportunities inside graphemes. Lines on either side of breaks inside ligatures get reshaped.
+- Letter-spacing no longer applies inside runs of cursive scripts. ([#1001][] by [@DJMcNab][])
+
+#### Parley Engine
+
+- `CharCluster::calculate_coverage` now accepts `FnMut` instead of `Fn`. ([#961][] by [@tomcur][])
+- Breaking change: `ShapedRun`'s and `TextRange`'s range fields are now `core::range::Range` instead of `core::ops::Range`. ([#963][] by [@tomcur][])
+- `ShapedRun` and `TextRange` are now `Copy`. ([#963][] by [@tomcur][])
+
+### Removed
+
+#### Parley
+
+- Breaking change: `Run::cluster_range` was removed. There is no direct replacement; let us know if you depended on this API. ([#982][] by [@tomcur][])
+
+### Fixed
+
+#### Fontique
+
+- `Collection::fallback_families` no longer returns stale results after a call to `Collection::clear`. ([#997][] by [@tomcur][])
+
 ## [0.13.0] - 2026-11-06
 
 This release has an [MSRV] of 1.88.
@@ -1023,6 +1091,7 @@ This release has an [MSRV][] of 1.70.
 [#893]: https://github.com/linebender/parley/pull/893
 [#898]: https://github.com/linebender/parley/pull/898
 [#902]: https://github.com/linebender/parley/pull/902
+[#908]: https://github.com/linebender/parley/pull/908
 [#911]: https://github.com/linebender/parley/pull/911
 [#913]: https://github.com/linebender/parley/pull/913
 [#915]: https://github.com/linebender/parley/pull/915
@@ -1033,13 +1102,34 @@ This release has an [MSRV][] of 1.70.
 [#923]: https://github.com/linebender/parley/pull/923
 [#924]: https://github.com/linebender/parley/pull/924
 [#927]: https://github.com/linebender/parley/pull/927
+[#930]: https://github.com/linebender/parley/pull/930
 [#933]: https://github.com/linebender/parley/pull/933
 [#939]: https://github.com/linebender/parley/pull/939
+[#940]: https://github.com/linebender/parley/pull/940
 [#941]: https://github.com/linebender/parley/pull/941
 [#942]: https://github.com/linebender/parley/pull/942
 [#944]: https://github.com/linebender/parley/pull/944
+[#956]: https://github.com/linebender/parley/pull/956
+[#958]: https://github.com/linebender/parley/pull/958
+[#961]: https://github.com/linebender/parley/pull/961
+[#963]: https://github.com/linebender/parley/pull/963
+[#973]: https://github.com/linebender/parley/pull/973
+[#976]: https://github.com/linebender/parley/pull/976
+[#977]: https://github.com/linebender/parley/pull/977
+[#982]: https://github.com/linebender/parley/pull/982
+[#985]: https://github.com/linebender/parley/pull/985
+[#986]: https://github.com/linebender/parley/pull/986
+[#988]: https://github.com/linebender/parley/pull/988
+[#992]: https://github.com/linebender/parley/pull/992
+[#993]: https://github.com/linebender/parley/pull/993
+[#995]: https://github.com/linebender/parley/pull/995
+[#996]: https://github.com/linebender/parley/pull/996
+[#997]: https://github.com/linebender/parley/pull/997
+[#1000]: https://github.com/linebender/parley/pull/1000
+[#1001]: https://github.com/linebender/parley/pull/1001
 
-[Unreleased]: https://github.com/linebender/parley/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/linebender/parley/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/linebender/parley/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/linebender/parley/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/linebender/parley/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/linebender/parley/compare/v0.10.0...v0.11.1
