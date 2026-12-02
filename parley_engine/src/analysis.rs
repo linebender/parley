@@ -94,7 +94,7 @@ impl Analysis {
 ///
 /// Parley supports providing these dictionaries in two ways:
 /// - Through this trait (see [using the trait](#using-the-trait)).
-/// - By enabling the `complex-scripts` cargo feature, which will compile these dictionaries into the binary instead.
+/// - By enabling the `complex_scripts` cargo feature, which will compile these dictionaries into the binary instead.
 ///   Most users should prefer enabling that feature, as it will be more stable across Parley releases.
 ///
 /// This trait allows providing these dictionaries externally (i.e. not in the binary).
@@ -102,7 +102,7 @@ impl Analysis {
 /// user (perhaps due to updates), but the dictionaries can be cached.
 /// You may also wish to avoid downloading any dictionaries your user's text does not use.
 ///
-/// When an implementation of this trait is used, the compiled in (`complex-scripts`) dictionaries will never
+/// When an implementation of this trait is used, the compiled in (`complex_scripts`) dictionaries will never
 /// be used, even if they cover a script not provided by the trait implementation.
 ///
 /// # Using the trait
@@ -127,14 +127,14 @@ impl Analysis {
 ///
 /// Please note that if the dictionary for one of the scripts mentioned above is not provided,
 /// word boundaries computed by Parley (as used for text selection) will not be valid. In that scenario, they
-/// will be even worse than if neither the dictionary nor `complex-scripts` are not enabled. This is due to a bug in `icu_segmenter`.
+/// will be even worse than if neither the dictionary nor `complex_scripts` are not enabled. This is due to a bug in `icu_segmenter`.
 ///
 /// # Note on LSTMs
 ///
 /// `icu_segmenter` also supports using [LSTM models](https://docs.rs/icu_segmenter/2.4.0/icu_segmenter/struct.LineSegmenter.html#method.new_lstm)
 /// for determining these boundaries. Parley doesn't currently support using these, but might in a future release.
 /// If we do, your use of this trait may need to change; this would be in a breaking release of Parley. This is another
-/// reason we recommend using `complex-scripts` instead, if your use case allows it.
+/// reason we recommend using `complex_scripts` instead, if your use case allows it.
 pub trait DictionaryProvider:
     DataProvider<SegmenterDictionaryAutoV2> + DataProvider<SegmenterDictionaryExtendedV2>
 {
@@ -183,7 +183,7 @@ impl<'a> AnalysisDataSources<'a> {
     #[inline(always)]
     fn has_word_dictionary(&self, script: Script) -> bool {
         // We assume that if external dictionaries are provided, they cover this set of scripts.
-        (self.provider.is_some() || cfg!(feature = "complex-scripts"))
+        (self.provider.is_some() || cfg!(feature = "complex_scripts"))
             && matches!(
                 script,
                 Script::Han
@@ -214,11 +214,11 @@ impl<'a> AnalysisDataSources<'a> {
             segmenter.load_dictionary_unstable(provider).unwrap();
             return segmenter;
         }
-        #[cfg(feature = "complex-scripts")]
+        #[cfg(feature = "complex_scripts")]
         {
             WordSegmenter::new_dictionary(WordBreakInvariantOptions::default()).static_to_owned()
         }
-        #[cfg(not(feature = "complex-scripts"))]
+        #[cfg(not(feature = "complex_scripts"))]
         {
             const { WordSegmenter::new_for_non_complex_scripts(WordBreakInvariantOptions::default()) }
                 .static_to_owned()
@@ -257,13 +257,13 @@ impl<'a> AnalysisDataSources<'a> {
     }
 }
 
-#[cfg(feature = "complex-scripts")]
+#[cfg(feature = "complex_scripts")]
 #[inline(always)]
 fn line_segmenter_impl(opt: LineBreakOptions<'_>) -> LineSegmenterBorrowed<'static> {
     LineSegmenter::new_dictionary(opt)
 }
 
-#[cfg(not(feature = "complex-scripts"))]
+#[cfg(not(feature = "complex_scripts"))]
 #[inline(always)]
 fn line_segmenter_impl(opt: LineBreakOptions<'_>) -> LineSegmenterBorrowed<'static> {
     LineSegmenter::new_for_non_complex_scripts(opt)

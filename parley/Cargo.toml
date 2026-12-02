@@ -29,7 +29,7 @@ bytemuck = ["fontique/bytemuck", "parlance/bytemuck", "parley_engine/bytemuck"]
 system = ["std", "fontique/system"]
 # Enable dictionary-based line and word breaking for complex scripts (CJK, Thai, Khmer, Lao, Myanmar).
 # When disabled, a lightweight segmenter is used that falls back to character-level breaks for those scripts.
-complex-scripts = ["parley_engine/complex-scripts"]
+complex_scripts = ["parley_engine/complex_scripts"]
 
 [dependencies]
 smallvec = { workspace = true }
