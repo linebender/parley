@@ -187,12 +187,9 @@ impl Shaper {
     ///
     /// # Panics
     ///
-    /// Panics if the offsets returned by [`FontSelector::next_shaping_boundary`] are not strictly increasing
-    /// (starting above `0`) or exceed the character count of `text`, or if a font returned by
-    /// [`FontSelector::select_font`] is malformed.
+    /// Panics under the conditions documented on the methods of [`FontSelector`].
     // Internally, we also use the term 'item' to refer to the span of text between two `next_shaping_boundary` calls.
-    // This term is not used publicly, as it has no semantic meaning. Currently, it does force a grapheme
-    // boundary, but we don't document that.
+    // This term is not used publicly, as it has no semantic meaning.
     // TODO: We instead intend to move that to `Analyzer`, so that we can actually reset segmentation, instead
     // of just forcing a boundary. E.g., three Regional Indicator Symbols with an item boundary after the first,
     // should let the second pair form a grapheme.
@@ -552,7 +549,7 @@ pub trait FontSelector {
     ///
     /// # Panics
     ///
-    /// The caller panics if each offset is not strictly greater than the previous one, or if it's zero.
+    /// [`Shaper::shape_text`] panics if each offset is not strictly greater than the previous one, or if it's zero.
     /// The return value must also be no more than the character count of the text.
     fn next_shaping_boundary(&mut self) -> Option<u32> {
         None
@@ -571,6 +568,10 @@ pub trait FontSelector {
     /// mid-grapheme, it will be split over segments.
     ///
     /// Shaping is aborted if this returns `None`; [`ShapedText`] then contains a partial result.
+    ///
+    /// # Panics
+    ///
+    /// [`Shaper::shape_text`] panics if this returns a malformed font.
     // TODO: Is this partial result meaningful? Should we e.g. clear the ShapedText in that case?
     fn select_font(
         &mut self,
