@@ -277,31 +277,27 @@ impl Cursor {
     ///
     /// The `width` parameter defines the width of the resulting rectangle.
     pub fn geometry<B: Brush>(&self, layout: &Layout<B>, width: f32) -> BoundingBox {
-        match self.visual_clusters(layout) {
-            [Some(left), Some(right)] => {
-                // TODO: Check that this matches `Self::line` in all cross-line cases.
-                if left.is_end_of_line() {
-                    if left.is_soft_line_break() {
-                        let (cluster, at_end) = if left.is_rtl()
-                            && self.affinity == Affinity::Downstream
-                            || !left.is_rtl() && self.affinity == Affinity::Upstream
-                        {
-                            (left, true)
-                        } else {
-                            (right, false)
-                        };
-                        cursor_rect(&cluster, at_end, width)
-                    } else {
-                        cursor_rect(&right, false, width)
-                    }
-                } else {
-                    cursor_rect(&left, true, width)
+        let cluster_and_side = match self.affinity {
+            Affinity::Upstream => match self.upstream_cluster(layout) {
+                Some(cluster) if !cluster.is_hard_line_break() => {
+                    Some((cluster, !cluster.is_rtl()))
                 }
-            }
-            [Some(left), None] if left.is_hard_line_break() => last_line_cursor_rect(layout, width),
-            [Some(left), _] => cursor_rect(&left, true, width),
-            [_, Some(right)] => cursor_rect(&right, false, width),
-            _ => last_line_cursor_rect(layout, width),
+                _ => self
+                    .downstream_cluster(layout)
+                    .map(|cluster| (cluster, cluster.is_rtl())),
+            },
+            Affinity::Downstream => self
+                .downstream_cluster(layout)
+                .map(|cluster| (cluster, cluster.is_rtl()))
+                .or_else(|| {
+                    self.upstream_cluster(layout)
+                        .filter(|cluster| !cluster.is_hard_line_break())
+                        .map(|cluster| (cluster, !cluster.is_rtl()))
+                }),
+        };
+        match cluster_and_side {
+            Some((cluster, at_end)) => cursor_rect(&cluster, at_end, width),
+            None => last_line_cursor_rect(layout, width),
         }
     }
 
