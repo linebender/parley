@@ -1,7 +1,7 @@
 [package]
 name = "parlance"
 # When bumping to v0.2.0, also add `extern crate alloc` to the crate root, plus note below `# Features`.
-version = "0.1.1"
+version = "0.1.2"
 description = "Fundamental text property types"
 keywords = ["text", "style", "css"]
 categories = ["graphics", "no-std"]
