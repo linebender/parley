@@ -28,9 +28,7 @@
 //! #     unimplemented!()
 //! # }
 //! #
-//! struct Selector {
-//!     char_count: u32,
-//! }
+//! struct Selector;
 //!
 //! impl FontSelector for Selector {
 //!     fn select_font(
@@ -71,7 +69,7 @@
 //!     text,
 //!     &analysis,
 //!     &char_style_indices,
-//!     Selector { char_count: char_count.try_into().unwrap() },
+//!     Selector,
 //!     false, // Don't produce safe-to-concat flags.
 //!     &mut shaped_text,
 //! );

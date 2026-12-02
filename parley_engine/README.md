@@ -47,9 +47,7 @@ Higher-level users may prefer using [`parley`][parley], which uses this crate an
 layout and styling.
 
 ```rust
-struct Selector {
-    char_count: u32,
-}
+struct Selector;
 
 impl FontSelector for Selector {
     fn select_font(
@@ -90,7 +88,7 @@ shaper.shape_text(
     text,
     &analysis,
     &char_style_indices,
-    Selector { char_count: char_count.try_into().unwrap() },
+    Selector,
     false, // Don't produce safe-to-concat flags.
     &mut shaped_text,
 );
