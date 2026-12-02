@@ -41,7 +41,7 @@ pub struct ShapeOptions<'a> {
     pub variations: &'a [FontVariation],
 }
 
-/// The font instance to shape an item with.
+/// The font instance to shape a segment with.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FontInstance {
     /// The font.
