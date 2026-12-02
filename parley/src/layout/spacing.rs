@@ -102,7 +102,7 @@ impl Spacing {
                 // In Blink word separators in cursive runs still receive letter spacing.
                 // The spec itself is ambiguous - one could imagine that e.g. numerals
                 // or punctuation in arabic text should keep letter spacing. Similarly,
-                // the behaviour between runs of different scripts isn't clarifiedd
+                // the behaviour between runs of different scripts isn't clarified
                 word: word + letter,
                 letter: 0.,
             }

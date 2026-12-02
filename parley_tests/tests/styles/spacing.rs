@@ -179,7 +179,8 @@ fn style_letter_spacing_ignores_default_ignorables() {
 fn style_letter_spacing_cursive() {
     let mut env = TestEnv::new(test_name!(), None);
 
-    // \u{0640} is Tatweel, which is "common"
+    // \u{0640} is Tatweel, which has the 'common' script (and therefore inherits its script
+    // from context), but cursively connects with its surrounding text, so shouldn't get letter spacing.
     let text = "م\u{0640}رحباً، بالعالم\nمرحباً hello";
 
     let mut builder = env.ranged_builder(text);
