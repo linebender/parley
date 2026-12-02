@@ -540,8 +540,12 @@ pub trait FontSelector {
     /// Returns the offset at which to next force a segment boundary. This is the index of the
     /// first character in the next segment.
     ///
-    /// These return values are forced segment boundaries (see [`Shaper::shape_text`]). Split
-    /// wherever shaping relevant properties (such as font size, language, or features) change.
+    /// Segment boundaries are forced at these offsets (see [`Shaper::shape_text`]). This should
+    /// be used to split when shaping-relevant properties change (such as font size, language, or
+    /// font features).
+    ///
+    /// Currently this method also forces grapheme boundaries; that behavior is likely to move
+    /// elsewhere in the future.
     ///
     /// Returning the character count of the text, is the same as `None`, i.e. that the rest of the
     /// text does not change any shaping relevant properties.
