@@ -20,6 +20,17 @@ This release has an [MSRV] of 1.96.
 
 This release has an [MSRV] of 1.96.
 
+### Highlights
+
+Parley now reshapes lines after line breaking, so that the correct glyphs and kerning are used at each line's edges.
+Lines are now also allowed to break inside ligatures.
+For example, when a line breaks inside a ligature like "fi", which is common in Latin fonts, the resulting lines get separate "f" and "i" glyphs.
+In cursive scripts such as Arabic, letters keep their contextual joining forms across breaks.
+
+Parley Engine now supports reshaping with insertions and substitutions at line edges.
+This is useful for hyphenation, including where hyphenating changes a word's spelling: for example, the Dutch word "skiën" can become "ski-en" across a break.
+Parley does not hyphenate yet.
+
 ### Added
 
 #### Parley
