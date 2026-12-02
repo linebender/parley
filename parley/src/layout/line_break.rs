@@ -2124,7 +2124,7 @@ fn commit_line<B: Brush>(
     // hanging whitespace is not stretched by justification.
     let num_justification_opportunities = state.num_word_separators - hanging_opportunities;
 
-    // The line's text range runs from its first item's start to it's last item's end. Note these
+    // The line's text range runs from its first item's start to its last item's end. Note these
     // items are in logical order until we reorder them below.
     let text_range = match &lines.line_items[start_item_idx..] {
         [first, .., last] => first.text_range.start..last.text_range.end,
