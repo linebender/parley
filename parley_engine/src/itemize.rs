@@ -1,8 +1,10 @@
 // Copyright 2026 the Parley Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Itemization breaks text into individually-shapeable items.
+//! Itemization breaks text into individually-shapeable [`Segment`]s.
+//! See [`crate::Shaper::shape_text`] for details.
 // TODO: The names in this file are a bit inconsistent - they actually produce `Segment`s
+// TODO: This module shouldn't be `pub`; the actually interesting types are only used internally.
 
 use core::{range::Range, str::CharIndices};
 
