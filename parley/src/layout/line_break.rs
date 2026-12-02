@@ -1979,10 +1979,6 @@ fn commit_line<B: Brush>(
     let shaped_text = &layout.data.shaped_text;
     let shaped_clusters = shaped_text.shaped_clusters();
 
-    // Ensure that the shaped cluster and item endpoints are within range
-    state.clusters.end = state.clusters.end.min(shaped_clusters.len() as u32);
-    state.items.end = state.items.end.min(layout.data.runs.len());
-
     // Reshape the line if its edges fell at positions that are unsafe to break at.
     let (reshaped_line, reshaped_advance) =
         (edge_is_unsafe_to_break(shaped_text, state.chars.start, state.clusters.start)
