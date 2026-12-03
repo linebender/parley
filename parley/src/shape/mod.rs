@@ -242,17 +242,14 @@ impl<B: Brush> parley_engine::FontSelector for FontSelector<'_, '_, B> {
 
     fn shape_options(
         &mut self,
-        _segment: &parley_engine::itemize::Segment,
+        segment: &parley_engine::itemize::Segment,
         _run: parley_engine::itemize::TextRange,
         _font: FontInstanceRef<'_>,
     ) -> ShapeOptions<'_> {
         let item_style = &self.styles[usize::from(self.item_style_index)];
         let style_features = self.rcx.features(item_style.font_features).unwrap_or(&[]);
         // Merge font features with letter-spacing ligature suppression.
-        //
-        // TODO: Do not suppress optional ligatures for cursive scripts - see
-        // <https://www.w3.org/TR/css-text-4/#cursive-tracking>.
-        let features = if !nearly_zero(item_style.letter_spacing) {
+        let features = if !nearly_zero(item_style.letter_spacing) && !segment.script.is_cursive() {
             self.features_scratch.clear();
             // Later values override earlier values.
             self.features_scratch
