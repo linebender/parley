@@ -6,7 +6,7 @@
 use crate::test_name;
 use crate::util::{ColorBrush, TestEnv, draw_layout, render_to_pixmap, samples};
 use parley::Layout;
-use parley::style::{LineHeight, StyleProperty};
+use parley::style::{FontFamily, LineHeight, StyleProperty};
 
 /// Helper to build a layout with line height applied
 fn build_with_line_height(
@@ -185,6 +185,22 @@ fn style_letter_spacing_cursive() {
 
     let mut builder = env.ranged_builder(text);
     builder.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(1.5)));
+    builder.push_default(StyleProperty::LetterSpacing(10.0));
+
+    let mut layout = builder.build(text);
+    layout.break_all_lines(None);
+    env.check_layout_snapshot(&layout);
+}
+
+#[test]
+fn style_letter_spacing_preserves_cursive_ligatures() {
+    let mut env = TestEnv::new(test_name!(), None);
+
+    let text = "اللّٰہ";
+    let mut builder = env.ranged_builder(text);
+    builder.push_default(StyleProperty::FontFamily(FontFamily::named(
+        "Noto Kufi Arabic",
+    )));
     builder.push_default(StyleProperty::LetterSpacing(10.0));
 
     let mut layout = builder.build(text);
