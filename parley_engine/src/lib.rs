@@ -8,12 +8,11 @@
 //!
 //! ## Usage
 //!
-//! Use [`Analyzer`], [`Analysis`], [`Shaper`] and [`ShapedText`] to shape a paragraph of text into
-//! glyphs. Correct reshaping of lines is in progress; in the meantime you can break text at
-//! [`Atom`] or [`ShapedCluster`][crate::shape::ShapedCluster] boundaries.
+//! Use [`Analyzer`] and [`Shaper`] to shape a paragraph of text into glyphs. When breaking that
+//! text into lines, use [`Reshaper`][crate::shape::Reshaper] to reshape the edges of the lines.
 //!
-//! Text analysis is performed before shaping, and the same source string must be passed to each
-//! stage.
+//! When reshaping, you can apply [`Edit`][crate::shape::Edit]s to insert or substitute text at a
+//! break, for example to hyphenate the Dutch word "skiën" as "ski-en".
 //!
 //! Higher-level users may prefer using [`parley`][parley], which uses this crate and implements
 //! layout and styling.
