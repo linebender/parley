@@ -78,7 +78,7 @@ impl<'b, B: Brush> RangedBuilder<'b, B> {
     /// However, other shaping features, including but not limited to ligatures
     /// and kerning, will not reach across the boundary.
     ///
-    /// Currently, this also introduces a grapheme boundary.
+    /// Currently, this also introduces a grapheme segmentation reset.
     /// Splits may be pushed in any order; duplicates are currently ignored.
     ///
     /// # Panics
@@ -310,7 +310,7 @@ impl<'b, B: Brush> StyleRunBuilder<'b, B> {
     /// However, other shaping features, including but not limited to ligatures
     /// and kerning, will not reach across the boundary.
     ///
-    /// Currently, this also introduces a grapheme boundary.
+    /// Currently, this also introduces a grapheme segmentation reset.
     /// Splits may be pushed in any order; duplicates are currently ignored.
     ///
     /// # Panics
@@ -620,6 +620,14 @@ fn build_into_layout<B: Brush>(
         inline_box.parent_style_index = lcx.style_runs[run].style_index;
     }
 
+    crate::shape::push_shaping_boundaries(
+        text,
+        &lcx.style_table,
+        &lcx.style_runs,
+        &lcx.floated_boxes,
+        &mut lcx.shaping_splits,
+    );
+
     // Sort as subsequent code assumes that they are in order.
     // Same TODO as for inline boxes.
     lcx.shaping_splits.sort_unstable();
@@ -670,7 +678,6 @@ fn build_into_layout<B: Brush>(
             &lcx.rcx,
             fcx,
             &lcx.style_table,
-            &lcx.floated_boxes,
             &lcx.shaping_splits,
             &lcx.analysis,
             &lcx.char_style_indices,

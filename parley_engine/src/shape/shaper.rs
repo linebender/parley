@@ -17,8 +17,8 @@ use crate::{
 
 /// Shaping options for one font run, returned by [`FontSelector::shape_options`].
 ///
-/// Split the text via [`FontSelector::next_shaping_boundary`] wherever these options change independently of
-/// segment or font boundaries.
+/// Put a shaping boundary wherever these options change independently of segment or font
+/// boundaries, see [`Shaper::shape_text`].
 #[derive(Debug)]
 pub struct ShapeOptions<'a> {
     /// The font size to shape the run with.
@@ -159,10 +159,12 @@ impl Shaper {
     ///
     /// The `text` passed in must be the same as used for producing `analysis`.
     ///
-    /// Shaping first partitions the text into [`Segment`]s, which are slices with a constant
-    /// bidi level and script. You can also provide additional segment boundaries in [`FontSelector::next_shaping_boundary`].
-    /// This should be used to split when shaping-relevant styles and properties change (e.g. font size and
-    /// language).
+    /// Shaping first partitions the text into [`Segment`]s, which are slices with a constant bidi
+    /// level and script. You can also provide `shaping_boundaries` at which segments end. These are
+    /// byte indices in `text`, and should be used to split when shaping-relevant styles and
+    /// properties change (e.g. font size and language). They must be in strictly ascending order
+    /// and on character boundaries of `text`. See also
+    /// [`AnalysisOptions::grapheme_segmentation_resets`](crate::AnalysisOptions::grapheme_segmentation_resets).
     ///
     /// Each segment is then further split into 'font runs', which are maximal slices of the segment
     /// with a given font, resolved using [`FontSelector::select_font`].
@@ -188,17 +190,13 @@ impl Shaper {
     /// # Panics
     ///
     /// Panics under the conditions documented on the methods of [`FontSelector`].
-    // Internally, we also use the term 'item' to refer to the span of text between two `next_shaping_boundary` calls.
-    // This term is not used publicly, as it has no semantic meaning.
-    // TODO: We instead intend to move that to `Analyzer`, so that we can actually reset segmentation, instead
-    // of just forcing a boundary. E.g., three Regional Indicator Symbols with an item boundary after the first,
-    // should let the second pair form a grapheme.
     pub fn shape_text(
         &mut self,
         text: &str,
         analysis: &Analysis,
         // TODO: rename to something like `user_data` (s.t. we don't assume it's a style per se).
         char_style_indices: &[u16],
+        shaping_boundaries: &[usize],
         mut select_font: impl FontSelector,
         produce_safe_to_concat_flags: bool,
         shaped_text: &mut ShapedText,
@@ -207,69 +205,35 @@ impl Shaper {
         shaped_text.has_safe_to_concat_flags = produce_safe_to_concat_flags;
         shaped_text.reserve(text.len());
 
-        let char_count: u32 = analysis.char_info().len().try_into().unwrap();
+        let char_count = analysis.char_info().len();
         debug_assert_eq!(
             char_style_indices.len(),
-            char_count.try_into().unwrap(),
+            char_count,
             "The number of character style indices must be equal to the character count"
         );
 
-        let mut previous_item_end = 0;
-        let mut itemizer = analysis.itemize(text);
-
-        while previous_item_end < char_count {
-            let item_end = select_font.next_shaping_boundary().unwrap_or(char_count);
-            assert!(
-                item_end > previous_item_end,
-                "next_shaping_boundary return values must be strictly increasing"
-            );
-            assert!(
-                item_end <= char_count,
-                "next_shaping_boundary return values must be no greater than the total number of characters"
-            );
-
-            let mut is_item_start = true;
-            loop {
-                let segment = itemizer
-                    .next(
-                        #[inline(always)]
-                        |text_range| text_range.char_range.end == item_end as usize,
-                    )
-                    .expect("A segment must be yielded, given items tile the full text exactly");
-
-                if shape_segment(
-                    self,
-                    text,
-                    &segment,
-                    is_item_start,
-                    &mut select_font,
-                    analysis.char_info(),
-                    char_style_indices,
-                    shaped_text,
-                )
-                .is_err()
-                {
-                    // Abort on error. This happens iff `FontSelector::select_font` failed to return a
-                    // font. By aborting we ensure `ShapedText` covers the source text contiguously (as
-                    // we need a font to construct `ShapedRun`).
-                    return;
-                };
-
-                debug_assert!(
-                    segment.range.char_range.end <= item_end as usize,
-                    "Segments must not span past the item."
-                );
-                if segment.range.char_range.end == item_end as usize {
-                    break;
-                }
-                is_item_start = false;
-            }
-
-            previous_item_end = item_end;
+        let mut itemizer = analysis.itemize(text, shaping_boundaries);
+        while let Some(segment) = itemizer.next() {
+            if shape_segment(
+                self,
+                text,
+                &segment,
+                &mut select_font,
+                analysis.char_info(),
+                char_style_indices,
+                shaped_text,
+            )
+            .is_err()
+            {
+                // Abort on error. This happens iff `FontSelector::select_font` failed to return a
+                // font. By aborting we ensure `ShapedText` covers the source text contiguously (as
+                // we need a font to construct `ShapedRun`).
+                return;
+            };
         }
         debug_assert_eq!(
             shaped_text.characters().len(),
-            char_count.try_into().unwrap(),
+            char_count,
             "All characters must have been processed"
         );
     }
@@ -277,15 +241,12 @@ impl Shaper {
 
 /// Shape one segment.
 ///
-/// `is_item_start` is `true` iff the segment is the first of its item.
-///
 /// Returns `Err(())` if shaping should be aborted, which happens iff [`FontSelector::select_font`]
 /// returned `None`.
 fn shape_segment<S: FontSelector>(
     scx: &mut Shaper,
     text: &str,
     segment: &Segment,
-    is_item_start: bool,
     select_font: &mut S,
     char_info: &[CharInfo],
     char_style_indices: &[u16],
@@ -405,7 +366,6 @@ fn shape_segment<S: FontSelector>(
             text,
             range,
             segment,
-            is_item_start,
             &options,
             char_info,
             char_style_indices,
@@ -520,7 +480,7 @@ pub(crate) fn script_to_harfrust(script: parlance::Script) -> harfrust::Script {
 
 /// Callbacks for [`Shaper::shape_text`].
 ///
-/// [`Self::next_shaping_boundary`] is called first, then for each segment until that split:
+/// For each segment:
 /// - Shaping calls [`Self::begin_segment`],
 /// - then [`Self::select_font`] is called to determine font run boundaries (maximal
 ///   spans with the same font).
@@ -532,27 +492,6 @@ pub(crate) fn script_to_harfrust(script: parlance::Script) -> harfrust::Script {
 // we'll probably add an identifier you can associate between calls.
 // TODO: this trait does more than select fonts, and should be renamed.
 pub trait FontSelector {
-    /// Returns the offset at which to next force a segment boundary. This is the index of the
-    /// first character in the next segment.
-    ///
-    /// Segment boundaries are forced at these offsets (see [`Shaper::shape_text`]). This should
-    /// be used to split when shaping-relevant properties change (such as font size, language, or
-    /// font features).
-    ///
-    /// Currently this method also forces grapheme boundaries; that behavior is likely to move
-    /// elsewhere in the future.
-    ///
-    /// Returning the character count of the text, is the same as `None`, i.e. that the rest of the
-    /// text does not change any shaping relevant properties.
-    ///
-    /// # Panics
-    ///
-    /// [`Shaper::shape_text`] panics if each offset is not strictly greater than the previous one, or if it's zero.
-    /// The return value must also be no more than the character count of the text.
-    fn next_shaping_boundary(&mut self) -> Option<u32> {
-        None
-    }
-
     /// Called when a new segment starts.
     ///
     /// This can be useful to inspect, e.g., the segment's script.
@@ -583,11 +522,6 @@ pub trait FontSelector {
     // TODO: we probably should allow users to pass in some data (like we allow passing
     // style_indices elsewhere), which we copy onto `ShapedRun`. That allows users to easily
     // correlate `ShapedRun`s with some data they themselves hold.
-    //
-    // This is potentially important for better correctness in `parley`: it itemizes based on
-    // `nearly_eq` of shaping-relevant styles like font size, i.e., it should then read that item's
-    // style to know the font size, even though it may be different for the run.
-    // That is, for two `nearly_eq` but not bit equal values.
     fn shape_options(
         &mut self,
         segment: &Segment,
