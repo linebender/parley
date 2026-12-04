@@ -76,7 +76,7 @@
 //!     let line = reshaper.line(text, &shaped_text, &start, &end);
 //!     // How much reshaping changed the line's advance, which you could use to compare the line to
 //!     // the available width.
-//!     std::dbg!(line.advance_delta()); 
+//!     std::dbg!(line.advance_delta());
 //!
 //!     let line = reshaper.push_line(text, &shaped_text, &line, &mut reshaped_text);
 //!
