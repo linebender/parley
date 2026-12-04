@@ -21,7 +21,7 @@
 //! ```rust,no_run
 //! # // We only compile this doctest because we don't have a font available.
 //! # use parley_engine::{Analysis, AnalysisOptions, Analyzer, FontInstanceRef, FontSelector, ShapedText, ShapeOptions, Shaper};
-//! # use parley_engine::shape::CharCluster;
+//! # use parley_engine::shape::{CharCluster, Edit, ReshapedText, Reshaper};
 //! # use parley_engine::itemize::{Segment, TextRange};
 //! #
 //! # fn select_font_for(_cluster: &mut CharCluster) -> Option<FontInstanceRef<'static>> {
@@ -60,7 +60,7 @@
 //! let mut shaped_text = ShapedText::default();
 //! let mut shaper = Shaper::default();
 //!
-//! let text = "The quick brown ثعلب jumps over the lazy dog.";
+//! let text = "The quick brown ثعلب jumps over the suffixal zygodactyl.";
 //! let char_count = text.chars().count();
 //! let char_style_indices = vec![0; char_count];
 //!
@@ -74,22 +74,58 @@
 //!     &mut shaped_text,
 //! );
 //!
-//! for (run_idx, run) in shaped_text.runs().iter().enumerate() {
-//!     let slice = shaped_text.run_slice(run_idx as u32);
-//!     // You can, for example, measure grapheme advances for hit-testing or
-//!     // placing carets.
-//!     for atom in slice.atoms_start() {
-//!         for grapheme in atom.graphemes_start() {
+//! // You can create lines from any two character positions. Here we break inside "ffi", which the
+//! // font may have shaped into a single ligature glyph, and hyphenate it as "suf-fixal".
+//! let break_char = text.chars().position(|c| c == 'f').unwrap() as u32 + 1;
+//! let hyphen = Some(Edit::new(0, "-"));
+//!
+//! let mut reshaper = Reshaper::default();
+//! let mut reshaped_text = ReshapedText::new();
+//!
+//! for (chars, end_edit) in [(0..break_char, hyphen), (break_char..char_count as u32, None)] {
+//!     let (start, _) = reshaper.measure_start(text, &shaped_text, chars.start, None);
+//!     let end = reshaper.measure_end(text, &shaped_text, chars.end, end_edit);
+//!     let line = reshaper.line(text, &shaped_text, &start, &end);
+//!
+//!     // The line's advance is that of its source shaped clusters plus what reshaping changed. You
+//!     // could compare this to the available width.
+//!     let source_advance: f32 = shaped_text
+//!         .shaped_clusters()
+//!         .iter()
+//!         .filter(|cluster| chars.contains(&cluster.chars_range().start))
+//!         .map(|cluster| cluster.advance)
+//!         .sum();
+//!     std::dbg!(source_advance + line.advance_delta());
+//!
+//!     let line = reshaper.push_line(text, &shaped_text, &line, &mut reshaped_text);
+//!
+//!     // In logical order, the line consists of its reshaped start, unchanged source shaped
+//!     // clusters, and its reshaped end.
+//!     let kept = line.source_shaped_clusters_range();
+//!     let kept_slices = (0..shaped_text.runs().len() as u32).filter_map(|run| {
+//!         let slice = shaped_text.run_slice(run);
+//!         let run = slice.shaped_clusters_range();
+//!         let clusters = run.start.max(kept.start)..run.end.min(kept.end);
+//!         (!clusters.is_empty()).then(|| slice.narrow(clusters))
+//!     });
+//!     let reshaped_slice = |run| reshaped_text.run_slice(&shaped_text, run);
+//!     let slices = (line.start_run().map(reshaped_slice).into_iter())
+//!         .chain(kept_slices)
+//!         .chain(line.end_run().map(reshaped_slice));
+//!
+//!     for slice in slices {
+//!         // You can, for example, measure grapheme advances for hit-testing or placing carets.
+//!         for grapheme in slice.graphemes_start() {
 //!             std::dbg!(grapheme);
 //!         }
-//!     }
 //!
-//!     // Or get glyphs for rendering (for simplicity, this iterates clusters in
-//!     // logical order, but for rendering you'd want to reorder runs and clusters
-//!     // according to their `run.bidi_level`).
-//!     for cluster in slice.shaped_clusters_range() {
-//!         for glyph in slice.shaped_cluster_glyphs(cluster) {
-//!             std::dbg!(glyph);
+//!         // Or get glyphs for rendering (for simplicity, this iterates clusters in logical order,
+//!         // but for rendering you'd want to reorder runs and clusters according to their bidi
+//!         // level).
+//!         for cluster in slice.shaped_clusters_range() {
+//!             for glyph in slice.shaped_cluster_glyphs(cluster) {
+//!                 std::dbg!(glyph);
+//!             }
 //!         }
 //!     }
 //! }

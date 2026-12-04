@@ -79,7 +79,7 @@ let mut analyzer = Analyzer::default();
 let mut shaped_text = ShapedText::default();
 let mut shaper = Shaper::default();
 
-let text = "The quick brown ثعلب jumps over the lazy dog.";
+let text = "The quick brown ثعلب jumps over the suffixal zygodactyl.";
 let char_count = text.chars().count();
 let char_style_indices = vec![0; char_count];
 
@@ -93,22 +93,63 @@ shaper.shape_text(
     &mut shaped_text,
 );
 
-for (run_idx, run) in shaped_text.runs().iter().enumerate() {
-    let slice = shaped_text.run_slice(run_idx as u32);
-    // You can, for example, measure grapheme advances for hit-testing or
-    // placing carets.
-    for atom in slice.atoms_start() {
-        for grapheme in atom.graphemes_start() {
+// A line is the text between two character positions, and can start and end
+// at any character. Here we break inside "ffi", which the font may have shaped
+// into a single ligature glyph, and hyphenate it as "suf-fixal".
+let break_char = text.chars().position(|c| c == 'f').unwrap() as u32 + 1;
+let hyphen = Some(Edit::new(0, "-"));
+
+let mut reshaper = Reshaper::default();
+let mut reshaped_text = ReshapedText::new();
+
+for (chars, end_edit) in [(0..break_char, hyphen), (break_char..char_count as u32, None)] {
+    let (start, _) = reshaper.measure_start(text, &shaped_text, chars.start, None);
+    let end = reshaper.measure_end(text, &shaped_text, chars.end, end_edit);
+    let line = reshaper.line(text, &shaped_text, &start, &end);
+
+    // The line's advance is that of the source clusters starting on it, plus
+    // what reshaping changed. A line breaker compares this to the available
+    // width for candidate line ends, such as the characters that have
+    // `flags.is_soft_wrap_opportunity()`.
+    let source_advance: f32 = shaped_text
+        .shaped_clusters()
+        .iter()
+        .filter(|cluster| chars.contains(&cluster.chars_range().start))
+        .map(|cluster| cluster.advance)
+        .sum();
+    std::dbg!(source_advance + line.advance_delta());
+
+    let line = reshaper.push_line(text, &shaped_text, &line, &mut reshaped_text);
+
+    // In logical order, the line consists of its reshaped start (if any), the
+    // clusters it keeps from `shaped_text`, and its reshaped end (if any). The
+    // kept clusters can span several runs.
+    let reshaped_slice = |run| reshaped_text.run_slice(&shaped_text, run);
+    let kept = line.source_shaped_clusters_range();
+    let kept_slices = (0..shaped_text.runs().len() as u32).filter_map(|run| {
+        let slice = shaped_text.run_slice(run);
+        let run = slice.shaped_clusters_range();
+        let clusters = run.start.max(kept.start)..run.end.min(kept.end);
+        (!clusters.is_empty()).then(|| slice.narrow(clusters))
+    });
+    let slices = (line.start_run().map(reshaped_slice).into_iter())
+        .chain(kept_slices)
+        .chain(line.end_run().map(reshaped_slice));
+
+    for slice in slices {
+        // You can, for example, measure grapheme advances for hit-testing or
+        // placing carets.
+        for grapheme in slice.graphemes_start() {
             std::dbg!(grapheme);
         }
-    }
 
-    // Or get glyphs for rendering (for simplicity, this iterates clusters in
-    // logical order, but for rendering you'd want to reorder runs and clusters
-    // according to their `run.bidi_level`).
-    for cluster in slice.shaped_clusters_range() {
-        for glyph in slice.shaped_cluster_glyphs(cluster) {
-            std::dbg!(glyph);
+        // Or get glyphs for rendering (for simplicity, this iterates clusters
+        // in logical order, but for rendering you'd want to reorder runs and
+        // clusters according to their bidi level).
+        for cluster in slice.shaped_clusters_range() {
+            for glyph in slice.shaped_cluster_glyphs(cluster) {
+                std::dbg!(glyph);
+            }
         }
     }
 }
