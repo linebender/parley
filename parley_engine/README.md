@@ -25,7 +25,12 @@ See https://linebender.org/blog/doc-include/ for related discussion. -->
 [`Analysis`]: https://docs.rs/parley_engine/latest/parley_engine/struct.Analysis.html
 [`Shaper`]: https://docs.rs/parley_engine/latest/parley_engine/struct.Shaper.html
 [`ShapedText`]: https://docs.rs/parley_engine/latest/parley_engine/struct.ShapedText.html
+[`ShapedSlice`]: https://docs.rs/parley_engine/latest/parley_engine/struct.ShapedSlice.html
 [`Atom`]: https://docs.rs/parley_engine/latest/parley_engine/struct.Atom.html
+[`Grapheme`]: https://docs.rs/parley_engine/latest/parley_engine/struct.Grapheme.html
+[crate::shape::Reshaper]: https://docs.rs/parley_engine/latest/parley_engine/shape/struct.Reshaper.html
+[crate::shape::Edit]: https://docs.rs/parley_engine/latest/parley_engine/shape/struct.Edit.html
+[crate::shape::ReshapedText]: https://docs.rs/parley_engine/latest/parley_engine/shape/struct.ReshapedText.html
 [crate::shape::ShapedCluster]: https://docs.rs/parley_engine/latest/parley_engine/shape/struct.ShapedCluster.html
 [`DictionaryProvider`]: https://docs.rs/parley_engine/latest/parley_engine/trait.DictionaryProvider.html
 [`parlance`]: https://docs.rs/parlance/latest/parlance/
