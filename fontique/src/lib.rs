@@ -18,7 +18,7 @@
 //! - `bytemuck`: Forwarded to [`parlance`][] which then implements traits from `bytemuck` on its types.
 //! - `system` (enabled by default): Enable support for system font backends.
 //!   This also enables `std`.
-//! - `fontconfig-dlopen`: Use dlopen to load the fontconfig library.
+//! - `fontconfig_dlopen`: Use dlopen to load the fontconfig library.
 //!   This allows Fontique to compile even if the system does not have fontconfig installed,
 //!   although font fallback to system fonts will not work in this case.
 //!

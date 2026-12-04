@@ -10,7 +10,7 @@ use fontique::FontWeight;
 use icu_properties::props::Script;
 
 /// Whether we have complex script dictionaries compiled-in, which ICU4X then uses for segmentation.
-const HAS_DICTIONARIES: bool = cfg!(feature = "complex-scripts");
+const HAS_DICTIONARIES: bool = cfg!(feature = "complex_scripts");
 
 #[derive(Default)]
 struct TestContext {
@@ -313,7 +313,7 @@ fn test_word_boundaries_complex_scripts() {
     verify_analysis("カタカナ", |_| {}).expect_word_boundary_list(vec![true, false, false, false]);
 }
 
-/// Scripts that need a dictionary, but for which we don't have one even under `complex-scripts` get
+/// Scripts that need a dictionary, but for which we don't have one even under `complex_scripts` get
 /// UAX #29 WB999 boundaries.
 #[test]
 fn test_word_boundaries_complex_script_without_dictionary() {
