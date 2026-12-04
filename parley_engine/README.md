@@ -47,84 +47,43 @@ Higher-level users may prefer using [`parley`][parley], which uses this crate an
 layout and styling.
 
 ```rust
-struct Selector;
-
-impl FontSelector for Selector {
-    fn select_font(
-        &mut self,
-        _segment: &Segment,
-        cluster: &mut CharCluster,
-    ) -> Option<FontInstanceRef<'_>> {
-        select_font_for(cluster)
-    }
-
-    fn shape_options(
-        &mut self,
-        _segment: &Segment,
-        _run: TextRange,
-        _font: FontInstanceRef<'_>,
-    ) -> ShapeOptions<'_> {
-        ShapeOptions {
-            font_size: 16.0,
-            point_size: 16.0,
-            language: None,
-            features: &[],
-            variations: &[],
-        }
-    }
-}
-
 let mut analysis = Analysis::default();
 let mut analyzer = Analyzer::default();
 let mut shaped_text = ShapedText::default();
 let mut shaper = Shaper::default();
+let mut reshaped_text = ReshapedText::new();
+let mut reshaper = Reshaper::default();
 
 let text = "The quick brown ثعلب jumps over the suffixal zygodactyl.";
 let char_count = text.chars().count();
-let char_style_indices = vec![0; char_count];
 
-analyzer.analyze(text, &AnalysisOptions::default(), &mut analysis, &parley_engine::AnalysisDataSources::default());
+analyzer.analyze(text, &AnalysisOptions::default(), &mut analysis, &AnalysisDataSources::default());
 shaper.shape_text(
     text,
     &analysis,
-    &char_style_indices,
-    Selector,
-    false, // Don't produce safe-to-concat flags.
+    &vec![0; char_count], // A style index for each character.
+    Selector,             // Your `FontSelector`, which chooses fonts and shaping options.
+    false,                // Don't produce safe-to-concat flags.
     &mut shaped_text,
 );
 
-// A line is the text between two character positions, and can start and end
-// at any character. Here we break inside "ffi", which the font may have shaped
-// into a single ligature glyph, and hyphenate it as "suf-fixal".
+// You can create lines from any two character positions. Here we break inside "ffi", which the
+// font may have shaped into a single ligature glyph, and hyphenate it as "suf-fixal".
 let break_char = text.chars().position(|c| c == 'f').unwrap() as u32 + 1;
 let hyphen = Some(Edit::new(0, "-"));
-
-let mut reshaper = Reshaper::default();
-let mut reshaped_text = ReshapedText::new();
 
 for (chars, end_edit) in [(0..break_char, hyphen), (break_char..char_count as u32, None)] {
     let (start, _) = reshaper.measure_start(text, &shaped_text, chars.start, None);
     let end = reshaper.measure_end(text, &shaped_text, chars.end, end_edit);
     let line = reshaper.line(text, &shaped_text, &start, &end);
-
-    // The line's advance is that of the source clusters starting on it, plus
-    // what reshaping changed. A line breaker compares this to the available
-    // width for candidate line ends, such as the characters that have
-    // `flags.is_soft_wrap_opportunity()`.
-    let source_advance: f32 = shaped_text
-        .shaped_clusters()
-        .iter()
-        .filter(|cluster| chars.contains(&cluster.chars_range().start))
-        .map(|cluster| cluster.advance)
-        .sum();
-    std::dbg!(source_advance + line.advance_delta());
+    // How much reshaping changed the line's advance, which you could use to compare the line to
+    // the available width.
+    std::dbg!(line.advance_delta()); 
 
     let line = reshaper.push_line(text, &shaped_text, &line, &mut reshaped_text);
 
-    // In logical order, the line consists of its reshaped start (if any), the
-    // clusters it keeps from `shaped_text`, and its reshaped end (if any). The
-    // kept clusters can span several runs.
-    let reshaped_slice = |run| reshaped_text.run_slice(&shaped_text, run);
+    // In logical order, the line consists of its reshaped start, unchanged source shaped
+    // clusters, and its reshaped end.
     let kept = line.source_shaped_clusters_range();
     let kept_slices = (0..shaped_text.runs().len() as u32).filter_map(|run| {
         let slice = shaped_text.run_slice(run);
@@ -132,20 +91,17 @@ for (chars, end_edit) in [(0..break_char, hyphen), (break_char..char_count as u3
         let clusters = run.start.max(kept.start)..run.end.min(kept.end);
         (!clusters.is_empty()).then(|| slice.narrow(clusters))
     });
-    let slices = (line.start_run().map(reshaped_slice).into_iter())
-        .chain(kept_slices)
-        .chain(line.end_run().map(reshaped_slice));
+    let [start, end] = [line.start_run(), line.end_run()]
+        .map(|run| run.map(|run| reshaped_text.run_slice(&shaped_text, run)));
 
-    for slice in slices {
-        // You can, for example, measure grapheme advances for hit-testing or
-        // placing carets.
+    for slice in start.into_iter().chain(kept_slices).chain(end) {
+        // You can, for example, measure grapheme advances for hit-testing or placing carets.
         for grapheme in slice.graphemes_start() {
             std::dbg!(grapheme);
         }
 
-        // Or get glyphs for rendering (for simplicity, this iterates clusters
-        // in logical order, but for rendering you'd want to reorder runs and
-        // clusters according to their bidi level).
+        // Or get glyphs for rendering. This walks in logical order; for rendering you'd reorder
+        // runs and clusters according to their bidi level.
         for cluster in slice.shaped_clusters_range() {
             for glyph in slice.shaped_cluster_glyphs(cluster) {
                 std::dbg!(glyph);

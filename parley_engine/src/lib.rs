@@ -20,57 +20,48 @@
 //!
 //! ```rust,no_run
 //! # // We only compile this doctest because we don't have a font available.
-//! # use parley_engine::{Analysis, AnalysisOptions, Analyzer, FontInstanceRef, FontSelector, ShapedText, ShapeOptions, Shaper};
+//! # use parley_engine::{Analysis, AnalysisDataSources, AnalysisOptions, Analyzer, FontInstanceRef, FontSelector, ShapedText, ShapeOptions, Shaper};
 //! # use parley_engine::shape::{CharCluster, Edit, ReshapedText, Reshaper};
 //! # use parley_engine::itemize::{Segment, TextRange};
 //! #
-//! # fn select_font_for(_cluster: &mut CharCluster) -> Option<FontInstanceRef<'static>> {
-//! #     unimplemented!()
+//! # struct Selector;
+//! #
+//! # impl FontSelector for Selector {
+//! #     fn select_font(
+//! #         &mut self,
+//! #         _segment: &Segment,
+//! #         _cluster: &mut CharCluster,
+//! #     ) -> Option<FontInstanceRef<'_>> {
+//! #         unimplemented!()
+//! #     }
+//! #
+//! #     fn shape_options(
+//! #         &mut self,
+//! #         _segment: &Segment,
+//! #         _run: TextRange,
+//! #         _font: FontInstanceRef<'_>,
+//! #     ) -> ShapeOptions<'_> {
+//! #         unimplemented!()
+//! #     }
 //! # }
 //! #
-//! struct Selector;
-//!
-//! impl FontSelector for Selector {
-//!     fn select_font(
-//!         &mut self,
-//!         _segment: &Segment,
-//!         cluster: &mut CharCluster,
-//!     ) -> Option<FontInstanceRef<'_>> {
-//!         select_font_for(cluster)
-//!     }
-//!
-//!     fn shape_options(
-//!         &mut self,
-//!         _segment: &Segment,
-//!         _run: TextRange,
-//!         _font: FontInstanceRef<'_>,
-//!     ) -> ShapeOptions<'_> {
-//!         ShapeOptions {
-//!             font_size: 16.0,
-//!             point_size: 16.0,
-//!             language: None,
-//!             features: &[],
-//!             variations: &[],
-//!         }
-//!     }
-//! }
-//!
 //! let mut analysis = Analysis::default();
 //! let mut analyzer = Analyzer::default();
 //! let mut shaped_text = ShapedText::default();
 //! let mut shaper = Shaper::default();
+//! let mut reshaped_text = ReshapedText::new();
+//! let mut reshaper = Reshaper::default();
 //!
 //! let text = "The quick brown ثعلب jumps over the suffixal zygodactyl.";
 //! let char_count = text.chars().count();
-//! let char_style_indices = vec![0; char_count];
 //!
-//! analyzer.analyze(text, &AnalysisOptions::default(), &mut analysis, &parley_engine::AnalysisDataSources::default());
+//! analyzer.analyze(text, &AnalysisOptions::default(), &mut analysis, &AnalysisDataSources::default());
 //! shaper.shape_text(
 //!     text,
 //!     &analysis,
-//!     &char_style_indices,
-//!     Selector,
-//!     false, // Don't produce safe-to-concat flags.
+//!     &vec![0; char_count], // A style index for each character.
+//!     Selector,             // Your `FontSelector`, which chooses fonts and shaping options.
+//!     false,                // Don't produce safe-to-concat flags.
 //!     &mut shaped_text,
 //! );
 //!
@@ -79,23 +70,13 @@
 //! let break_char = text.chars().position(|c| c == 'f').unwrap() as u32 + 1;
 //! let hyphen = Some(Edit::new(0, "-"));
 //!
-//! let mut reshaper = Reshaper::default();
-//! let mut reshaped_text = ReshapedText::new();
-//!
 //! for (chars, end_edit) in [(0..break_char, hyphen), (break_char..char_count as u32, None)] {
 //!     let (start, _) = reshaper.measure_start(text, &shaped_text, chars.start, None);
 //!     let end = reshaper.measure_end(text, &shaped_text, chars.end, end_edit);
 //!     let line = reshaper.line(text, &shaped_text, &start, &end);
-//!
-//!     // The line's advance is that of its source shaped clusters plus what reshaping changed. You
-//!     // could compare this to the available width.
-//!     let source_advance: f32 = shaped_text
-//!         .shaped_clusters()
-//!         .iter()
-//!         .filter(|cluster| chars.contains(&cluster.chars_range().start))
-//!         .map(|cluster| cluster.advance)
-//!         .sum();
-//!     std::dbg!(source_advance + line.advance_delta());
+//!     // How much reshaping changed the line's advance, which you could use to compare the line to
+//!     // the available width.
+//!     std::dbg!(line.advance_delta()); 
 //!
 //!     let line = reshaper.push_line(text, &shaped_text, &line, &mut reshaped_text);
 //!
@@ -108,20 +89,17 @@
 //!         let clusters = run.start.max(kept.start)..run.end.min(kept.end);
 //!         (!clusters.is_empty()).then(|| slice.narrow(clusters))
 //!     });
-//!     let reshaped_slice = |run| reshaped_text.run_slice(&shaped_text, run);
-//!     let slices = (line.start_run().map(reshaped_slice).into_iter())
-//!         .chain(kept_slices)
-//!         .chain(line.end_run().map(reshaped_slice));
+//!     let [start, end] = [line.start_run(), line.end_run()]
+//!         .map(|run| run.map(|run| reshaped_text.run_slice(&shaped_text, run)));
 //!
-//!     for slice in slices {
+//!     for slice in start.into_iter().chain(kept_slices).chain(end) {
 //!         // You can, for example, measure grapheme advances for hit-testing or placing carets.
 //!         for grapheme in slice.graphemes_start() {
 //!             std::dbg!(grapheme);
 //!         }
 //!
-//!         // Or get glyphs for rendering (for simplicity, this iterates clusters in logical order,
-//!         // but for rendering you'd want to reorder runs and clusters according to their bidi
-//!         // level).
+//!         // Or get glyphs for rendering. This walks in logical order; for rendering you'd reorder
+//!         // runs and clusters according to their bidi level.
 //!         for cluster in slice.shaped_clusters_range() {
 //!             for glyph in slice.shaped_cluster_glyphs(cluster) {
 //!                 std::dbg!(glyph);
