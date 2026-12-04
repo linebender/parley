@@ -497,6 +497,9 @@ impl<'a> Iterator for Atoms<'a> {
 /// This is the smallest span of text where both edges are a [`ShapedCluster`] boundary and either a
 /// [`Grapheme`] boundary or the edge of the [`ShapedSlice`] this atom was walked from.
 ///
+/// If you only need to know where atom boundaries are, it may be more efficient to walk
+/// [`ShapedCluster`]s and check [`ShapedCluster::is_grapheme_start`].
+///
 /// An atom cannot be broken without reshaping. Check [`Self::is_safe_to_break_before`] to see if
 /// you can break the text before this atom without requiring reshaping.
 #[derive(Copy, Clone, Debug)]
