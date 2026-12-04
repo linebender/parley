@@ -12,7 +12,10 @@ use crate::{
     test_name,
     util::{ColorBrush, CursorTest, TestEnv, env::create_font_context},
 };
-use parley::{Affinity, BaseDirection, Cluster, ClusterPath, Cursor, LayoutContext, Selection};
+use parley::{
+    Affinity, BaseDirection, Cluster, ClusterPath, Cursor, LayoutContext, LineHeight, Selection,
+    StyleProperty,
+};
 
 #[test]
 fn cursor_previous_visual() {
@@ -80,6 +83,44 @@ fn cursor_geometry_on_shifted_line() {
 
     let cursor = Cursor::from_byte_index(&layout, 0, Affinity::Downstream);
     assert_eq!(cursor.geometry(&layout, 0.).x0 as f32, 13.);
+}
+
+#[test]
+fn cursor_line_with_zero_line_height() {
+    let mut env = TestEnv::new(test_name!(), None);
+    let text = "first\nsecond\nthird";
+    let mut builder = env.ranged_builder(text);
+    builder.push_default(StyleProperty::LineHeight(LineHeight::Absolute(0.)));
+    let mut layout = builder.build(text);
+    layout.break_all_lines(None);
+
+    for (index, line_range) in [(2, 0..5), (8, 6..12), (15, 13..18)] {
+        let selection: Selection =
+            Cursor::from_byte_index(&layout, index, Affinity::Downstream).into();
+        let start = selection.line_start(&layout, false).focus().index();
+        let end = selection.line_end(&layout, false).focus().index();
+        assert_eq!(start..end, line_range, "line of byte {index}");
+    }
+}
+
+#[test]
+fn cursor_geometry_at_rtl_soft_wrap() {
+    let mut env = TestEnv::new(test_name!(), None);
+    let text = "ببب ببب\nججج";
+    let mut layout = env.ranged_builder(text).build(text);
+    layout.break_all_lines(Some(40.));
+    assert_eq!(layout.len(), 3);
+
+    let wrap = layout.get(1).unwrap().text_range().start;
+    for (line_index, affinity) in [(0, Affinity::Upstream), (1, Affinity::Downstream)] {
+        let geometry = Cursor::from_byte_index(&layout, wrap, affinity).geometry(&layout, 0.);
+        let y = ((geometry.y0 + geometry.y1) / 2.) as f32;
+        let metrics = *layout.get(line_index).unwrap().metrics();
+        assert!(
+            (metrics.block_min_coord..metrics.block_max_coord).contains(&y),
+            "{affinity:?} cursor should be on line {line_index}"
+        );
+    }
 }
 
 /// Check consistency of cluster paths, navigation, and lookups.
