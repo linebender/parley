@@ -31,7 +31,7 @@ See https://linebender.org/blog/doc-include/ for related discussion. -->
 [`LayoutContext::tree_builder`]: https://docs.rs/parley/latest/parley/struct.LayoutContext.html#method.tree_builder
 [`LayoutContext::style_run_builder`]: https://docs.rs/parley/latest/parley/struct.LayoutContext.html#method.style_run_builder
 [`alloc`]: https://doc.rust-lang.org/stable/alloc/
-[`bytemuck`]: https://docs.rs/bytemuck/latest/bytemuck
+[`parlance`]: https://docs.rs/parlance/latest/parlance/
 [`DictionaryProvider`]: https://docs.rs/parley/latest/parley/trait.DictionaryProvider.html
 <!-- cargo-rdme start -->
 
@@ -118,7 +118,7 @@ The following crate [feature flags](https://doc.rust-lang.org/cargo/reference/fe
 - `libm`: Use floating point implementations from [libm][].
   This is useful for `no_std` environments.
   However, note that the `libm` crate is not as efficient as the standard library.
-- `bytemuck`: Forwarded to [`parlance`][parlance] which then implements traits from `bytemuck` on its types.
+- `bytemuck`: Forwarded to [`parlance`][] which then implements traits from `bytemuck` on its types.
 - `system` (enabled by default): Enable support for system font backends.
   This also enables `std`.
 - `complex-scripts`: Enable dictionary-based line and word breaking for complex scripts (CJK, Thai, Khmer, Lao, Myanmar).
@@ -129,7 +129,6 @@ At least one of `std` and `libm` is required; `std` overrides `libm`.
 Note that Parley requires that an allocator is available (i.e. it uses [`alloc`][]).
 
 [libm]: https://crates.io/crates/libm
-[parlance]: https://crates.io/crates/parlance
 
 <!-- cargo-rdme end -->
 
@@ -150,6 +149,7 @@ If you encounter a compilation issue due to a dependency and don't want to upgra
 # Use the problematic dependency's name and version
 cargo update -p package_name --precise 0.1.1
 ```
+
 </details>
 
 ## Community
