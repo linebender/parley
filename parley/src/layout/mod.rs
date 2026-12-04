@@ -28,9 +28,7 @@ pub use cluster::{Affinity, Cluster, ClusterPath, ClusterSide};
 pub use data::BreakReason;
 pub use layout::Layout;
 pub use line::{GlyphRun, Line, LineMetrics, PositionedInlineBox, PositionedLayoutItem};
-pub use line_break::{
-    BreakLines, BreakerState, FloatedBoxData, LineBreakData, MaxHeightBreakData, YieldData,
-};
+pub use line_break::{BreakLines, BreakerState, FloatedBoxData, LineBreakData, YieldData};
 pub use run::Run;
 
 pub(crate) use data::{LayoutData, LineData, LineItemData};

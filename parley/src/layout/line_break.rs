@@ -79,12 +79,6 @@ struct LineState {
     /// [source advance](Reshaper#advances).
     clusters: Range<u32>,
     box_metrics: LineBoxMetrics,
-    /// This is set to true if we encounter something on the line (either a glyph or an inline box)
-    /// that is taller than the `line_max_height`. When in this state `break_next` should yield control
-    /// flow to the caller to handle the constraint violation.
-    ///
-    /// This never happens when calling `break_all_lines` as it never sets `line_max_height`, and it defaults to `f32::MAX`.
-    max_height_exceeded: bool,
 
     /// We lag the text-wrap-mode by one cluster due to line-breaking boundaries only
     /// being triggered on the cluster after the linebreak.
@@ -582,15 +576,6 @@ pub enum YieldData {
     /// The `reason` field of the [`LineBreakData`] contains a specific reason about what caused a
     /// line break at this location.
     LineBreak(LineBreakData),
-    /// Control flow was yielded because content on the line caused the line to exceed the max height
-    ///
-    /// The caller is responsible for finding a new location for the line with a greater available height
-    /// adjusting the line geometry to the new position and resuming iteration.
-    ///
-    /// Note: that by default no max height is set (and one is not required for laying out text into
-    /// rectangular regions), so you will only encounter this if you explicitly set a max height
-    /// using [`BreakerState::set_line_max_height`].
-    MaxHeightExceeded(MaxHeightBreakData),
     /// Control flow was yielded because a [floated box](crate::FloatedBox) was encountered.
     ///
     /// Parley does not position these boxes itself. The caller is responsible for
@@ -612,16 +597,6 @@ pub struct LineBreakData {
     pub line_y_start: f64,
     /// The position of the bottom of the line
     pub line_y_end: f64,
-}
-
-#[derive(Clone, Debug)]
-/// Information about a "max height break" (where control flow has been yielded due to the
-/// line's configured max height being exceeded by content by laid out into the line).
-pub struct MaxHeightBreakData {
-    /// The current advance of the in-progress line
-    pub advance: f32,
-    /// The current line height of the in-progress line
-    pub line_height: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -674,8 +649,6 @@ pub struct BreakerState {
     layout_max_advance: f32,
     /// The max advance (max width) of the current line. This must be <= the `layout_max_advance`.
     line_max_advance: f32,
-    /// The max height available to the current line.
-    line_max_height: f32,
 
     /// The state of the current line
     line: LineState,
@@ -707,7 +680,6 @@ impl Clone for BreakerState {
             line_y: self.line_y,
             layout_max_advance: self.layout_max_advance,
             line_max_advance: self.line_max_advance,
-            line_max_height: self.line_max_height,
             line: self.line.clone(),
             contributed: self.contributed.clone(),
             subtrees: self.subtrees.clone(),
@@ -729,7 +701,6 @@ impl Clone for BreakerState {
             line_y,
             layout_max_advance,
             line_max_advance,
-            line_max_height,
             line,
             contributed,
             subtrees,
@@ -746,7 +717,6 @@ impl Clone for BreakerState {
         self.line_y = *line_y;
         self.layout_max_advance = *layout_max_advance;
         self.line_max_advance = *line_max_advance;
-        self.line_max_height = *line_max_height;
         self.line.clone_from(line);
         self.contributed.clone_from(contributed);
         self.subtrees.clone_from(subtrees);
@@ -768,7 +738,6 @@ impl Default for BreakerState {
             line_y: 0.0,
             layout_max_advance: 0.0,
             line_max_advance: 0.0,
-            line_max_height: f32::MAX,
             line: LineState::default(),
             contributed: Vec::new(),
             subtrees: SubtreeHistory::default(),
@@ -811,7 +780,6 @@ impl BreakerState {
             &mut self.contributed,
             &mut self.subtrees,
         );
-        self.update_max_height_exceeded();
     }
 
     /// Add the newline atom starting at shaped cluster `first` of `slice` to the current line.
@@ -986,12 +954,6 @@ impl BreakerState {
         self.subtrees.restore(prev_state.subtrees_len);
     }
 
-    #[inline(always)]
-    fn update_max_height_exceeded(&mut self) {
-        self.line.max_height_exceeded = self.line_max_height != f32::MAX
-            && self.line.box_metrics.line_height() > self.line_max_height;
-    }
-
     /// Get the max-advance of the entire layout
     #[inline(always)]
     pub fn layout_max_advance(&self) -> f32 {
@@ -1012,18 +974,6 @@ impl BreakerState {
     #[inline(always)]
     pub fn set_line_max_advance(&mut self, advance: f32) {
         self.line_max_advance = advance;
-    }
-
-    /// Get the max-height of the current line
-    #[inline(always)]
-    pub fn line_max_height(&self) -> f32 {
-        self.line_max_height
-    }
-    /// Set the max-height of the current line.
-    #[inline(always)]
-    pub fn set_line_max_height(&mut self, height: f32) {
-        self.line_max_height = height;
-        self.update_max_height_exceeded();
     }
 
     /// Get the x-offset of the current line
@@ -1102,7 +1052,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
             &mut state.contributed,
             &mut state.subtrees,
         );
-        state.update_max_height_exceeded();
 
         let data = &self.layout.data;
         let (text, shaped_text) = (&data.text, &data.shaped_text);
@@ -1272,14 +1221,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
     }
 
     #[inline(always)]
-    fn max_height_break_data(&self, line_height: f32) -> Option<YieldData> {
-        Some(YieldData::MaxHeightExceeded(MaxHeightBreakData {
-            advance: self.state.line.x,
-            line_height,
-        }))
-    }
-
-    #[inline(always)]
     pub fn state(&self) -> &BreakerState {
         &self.state
     }
@@ -1377,29 +1318,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
             let run = Run::new(self.layout, 0, 0, run_idx, None);
             let slice = run.line_slice();
 
-            // The height to report if the maximum line height is exceeded.
-            let mut line_height = run.data.line_height;
-            // An inline object is a run of its own. It exceeds the maximum line height by
-            // itself if its box is too tall.
-            if self.state.line_max_height != f32::MAX
-                && slice
-                    .shaped_clusters()
-                    .first()
-                    .is_some_and(|cluster| cluster.is_inline_object())
-            {
-                let first_character = &slice.characters()[0];
-                // This may have been set by an earlier yield before this object.
-                self.state.update_max_height_exceeded();
-                let inline_boxes = &self.layout.data.inline_boxes;
-                let index =
-                    inline_object_box_index(inline_boxes, first_character.text_byte_start as usize);
-                let height = inline_boxes[index].inline_box.height;
-                if !self.state.line.max_height_exceeded && height > self.state.line_max_height {
-                    self.state.line.max_height_exceeded = true;
-                    line_height = height;
-                }
-            }
-
             // If the line's start was reshaped, we first walk those reshaped clusters, then come
             // back for the rest of the run.
             let in_reshaped_start = self.state.line.in_reshaped_start;
@@ -1426,7 +1344,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
             // We treat the first shaped cluster of the line as an atom for layout purposes, even if
             // it isn't the start of a grapheme. This can happen if we broke inside a grapheme.
             let mut is_atom_start = true;
-            let mut max_height_exceeded = false;
             for (cluster_idx, cluster) in (first..).zip(clusters) {
                 is_atom_start |= cluster.is_grapheme_start();
                 let mut advance = cluster.advance;
@@ -1442,7 +1359,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                     }
                     let whitespace = cluster.whitespace();
                     is_separator = is_word_separator(whitespace);
-                    max_height_exceeded = self.state.line.max_height_exceeded;
                     let style = &styles[cluster.style_index as usize];
 
                     // Lag text_wrap_mode style by one atom
@@ -1451,9 +1367,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
 
                     // Take mandatory line breaks before checking for line wrapping.
                     if whitespace == Whitespace::Newline {
-                        if max_height_exceeded {
-                            return self.max_height_break_data(line_height);
-                        }
                         self.state.append_newline_atom_to_line(
                             slice,
                             cluster_idx,
@@ -1519,9 +1432,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                 //
                 // We simply append the shaped cluster to the current line
                 if next_x <= fit_max_advance {
-                    if max_height_exceeded {
-                        return self.max_height_break_data(line_height);
-                    }
                     self.state.append_shaped_cluster_to_line(
                         cluster,
                         cluster_idx,
@@ -1556,9 +1466,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                     //
                     // We append it to the line, with the whitespace hanging past the end.
                     if hangs(slice.characters_in(cluster.chars_range()), styles) {
-                        if max_height_exceeded {
-                            return self.max_height_break_data(line_height);
-                        }
                         self.state.append_shaped_cluster_to_line(
                             cluster,
                             cluster_idx,
@@ -1603,9 +1510,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                     //
                     // We fall back to appending the content to the line.
                     else {
-                        if max_height_exceeded {
-                            return self.max_height_break_data(line_height);
-                        }
                         self.state.append_shaped_cluster_to_line(
                             cluster,
                             cluster_idx,

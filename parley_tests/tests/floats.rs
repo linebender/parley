@@ -141,10 +141,6 @@ fn layout_floats(
 
                 continue;
             }
-            YieldData::MaxHeightExceeded(_data) => {
-                // TODO
-                continue;
-            }
             YieldData::FloatedBox(floated_box_data) => {
                 let state = breaker.state_mut();
                 let box_id = floated_box_data.id as usize;
