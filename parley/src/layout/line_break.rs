@@ -2154,10 +2154,8 @@ fn commit_line<B: Brush>(
     });
 
     // Reset state for the new line
-    if start_item_idx != end_item_idx {
-        state.chars.start = state.chars.end;
-        state.clusters.start = state.clusters.end;
-    }
+    state.chars.start = state.chars.end;
+    state.clusters.start = state.clusters.end;
 
     // The first item of line N+1 needs to be the SAME as the last item for line N. This is
     // because the item may be split across the two lines with some clusters in line N and some
