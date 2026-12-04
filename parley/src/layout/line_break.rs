@@ -2129,7 +2129,8 @@ fn commit_line<B: Brush>(
     let text_range = match &lines.line_items[start_item_idx..] {
         [first, .., last] => first.text_range.start..last.text_range.end,
         [item] => item.text_range.into(),
-        // A line without items is possible for empty text and text that ends in a forced break.
+        // A line without items is possible for empty text and for a line following a trailing
+        // forced break.
         [] => layout.data.text.len()..layout.data.text.len(),
     };
 
