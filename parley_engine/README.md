@@ -48,8 +48,8 @@ When reshaping, you can apply [`Edit`][crate::shape::Edit]s to insert or substit
 break, for example to hyphenate the Dutch word "skiën" as "ski-en".
 
 Both [`ShapedText`] and [`ReshapedText`][crate::shape::ReshapedText] give out [`ShapedSlice`]s.
-You can walk slices by [`Grapheme`] for caret movement, selection, and hit-testing. As a useful
-typesetting unit, you can walk [`Atom`]s as the smallest spans that don't split graphemes or
+You can walk slices by [`Grapheme`] for caret movement, selection, and hit-testing; or walk
+[`Atom`]s as the smallest typesetting spans that don't split graphemes or
 [shaped clusters][crate::shape::ShapedCluster], such as ligatures.
 
 Higher-level users may prefer using [`parley`][parley], which uses this crate and implements
