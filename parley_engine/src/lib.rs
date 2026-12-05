@@ -52,7 +52,7 @@
 //! let mut reshaped_text = ReshapedText::new();
 //! let mut reshaper = Reshaper::default();
 //!
-//! let text = "The quick brown ثعلب jumps over the suffixal zygodactyl.";
+//! let text = "The quick brown ثعلب jumps over the suffixal dog.";
 //! let char_count = text.chars().count();
 //!
 //! analyzer.analyze(text, &AnalysisOptions::default(), &mut analysis, &AnalysisDataSources::default());
