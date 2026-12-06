@@ -2110,11 +2110,17 @@ fn commit_line<B: Brush>(
         BreakReason::Regular | BreakReason::Emergency => f32::INFINITY,
         BreakReason::Explicit | BreakReason::None => advance - max_advance,
     };
-    let (hanging_advance, justification_end_char, hanging_opportunities) = hanging_whitespace(
+    let HangingWhitespace {
+        advance: hanging_advance,
+        removal,
+        justification_end_char,
+        opportunities: hanging_opportunities,
+    } = hanging_whitespace(
         layout,
         &lines.line_items[start_item_idx..end_item_idx],
         overflow,
     );
+    let hanging_advance = hanging_advance + removal.map_or(0., |r| r.advance);
     // The word separators counted as the line was built include the line's hanging whitespace, and
     // hanging whitespace is not stretched by justification.
     let num_justification_opportunities = state.num_word_separators - hanging_opportunities;
@@ -2236,10 +2242,31 @@ fn edge_is_unsafe_to_break(shaped_text: &ShapedText, char: u32, cluster: u32) ->
     }
 }
 
-/// Returns the advance of the whitespace hanging past the end of the line made up of `line_items`,
-/// the index one past its logically last character that's eligible for justification (see
-/// [`Justification::justification_end_char`]), and the number of justification opportunities
-/// that are no longer eligible, as they are at or beyond that character.
+/// Whitespace removed following <https://www.w3.org/TR/css-text-4/#white-space-phase-2>.
+struct RemovedWhitespace {
+    /// The advance the now removed whitespace was originally laid out with.
+    advance: f32,
+    /// The items in the line which contain at least some removed whitespace.
+    items: core::ops::Range<usize>,
+    /// The first cluster index which is removed; this splits the first item in `items`.
+    removed_start_cluster: u32,
+    removed_end_cluster: u32,
+}
+
+/// The whitespace hanging past or removed at the end of a line, as computed by [`hanging_whitespace`].
+struct HangingWhitespace {
+    /// The advance of the hanging whitespace.
+    advance: f32,
+    removal: Option<RemovedWhitespace>,
+    /// The index one past the line's logically last character that's eligible for justification
+    /// (see [`Justification::justification_end_char`]).
+    justification_end_char: u32,
+    /// The number of justification opportunities that are no longer eligible, as they are at or
+    /// beyond `justification_end_char`.
+    opportunities: u32,
+}
+
+/// Determine the properties of whitespace at the end of the line made up of `line_items`.
 ///
 /// `line_items` must be in logical order.
 ///
@@ -2261,8 +2288,13 @@ fn hanging_whitespace<B: Brush>(
     layout: &Layout<B>,
     line_items: &[LineItemData],
     overflow: f32,
-) -> (f32, u32, u32) {
+) -> HangingWhitespace {
     let mut hanging_whitespace_advance = 0.;
+    let mut removed_advance = 0.;
+    let mut in_removed_suffix = true;
+    let mut removed_items = line_items.len()..line_items.len();
+    let mut removed_first_cluster = 0;
+    let mut removed_last_cluster = 0;
     // Atoms with characters before this index may be stretched by justification.
     let mut justification_end_char = u32::MAX;
     let mut hanging_opportunities = 0;
@@ -2278,7 +2310,7 @@ fn hanging_whitespace<B: Brush>(
     let mut in_conditional_suffix = true;
     let mut conditional_advance: Option<f32> = None;
 
-    'items: for line_item in line_items.iter().rev() {
+    'items: for (item_idx, line_item) in line_items.iter().enumerate().rev() {
         let effective_spacing = EffectiveSpacing::new(
             layout.data.runs[line_item.index].spacing,
             Justification::NONE,
@@ -2327,7 +2359,31 @@ fn hanging_whitespace<B: Brush>(
                     }
                 }
             }
-            hanging_whitespace_advance += hanging;
+            let mut removed = false;
+            if in_removed_suffix && whitespace != Whitespace::Newline {
+                if all_hang
+                    && atom.characters().iter().all(|character| {
+                        layout.data.styles[character.style_index as usize]
+                            .white_space_collapse
+                            .removes_at_line_end(character.whitespace)
+                    })
+                {
+                    let clusters = atom.shaped_clusters_range();
+                    if removed_items.is_empty() {
+                        removed_items.end = item_idx + 1;
+                        removed_last_cluster = clusters.end;
+                    }
+                    removed_items.start = item_idx;
+                    removed_first_cluster = clusters.start;
+                    removed_advance += hanging;
+                    removed = true;
+                } else {
+                    in_removed_suffix = false;
+                }
+            }
+            if !removed {
+                hanging_whitespace_advance += hanging;
+            }
             // Justification can't stretch within an atom, so it stops at the start of the
             // last atom that hangs in its entirety or only partially.
             justification_end_char = atom.char_range().start;
@@ -2344,11 +2400,17 @@ fn hanging_whitespace<B: Brush>(
         hanging_whitespace_advance -= advance - advance.min(overflow).max(0.);
     }
 
-    (
-        hanging_whitespace_advance,
+    HangingWhitespace {
+        advance: hanging_whitespace_advance,
+        removal: (!removed_items.is_empty()).then_some(RemovedWhitespace {
+            advance: removed_advance,
+            items: removed_items,
+            removed_start_cluster: removed_first_cluster,
+            removed_end_cluster: removed_last_cluster,
+        }),
         justification_end_char,
-        hanging_opportunities,
-    )
+        opportunities: hanging_opportunities,
+    }
 }
 
 /// Resets the bidi level of the whitespace ending the line made up of `line_items[start..]` to the
