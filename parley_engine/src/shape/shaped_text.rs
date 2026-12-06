@@ -644,7 +644,7 @@ pub(crate) mod tests {
     use alloc::{sync::Arc, vec, vec::Vec};
 
     use linebender_resource_handle::{Blob, FontData};
-    use parlance::{FontFeature, Synthesis, Tag};
+    use parlance::Synthesis;
 
     use crate::{
         Analysis, AnalysisOptions, Analyzer, FontInstance, FontInstanceRef, FontSelector,
