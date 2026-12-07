@@ -176,7 +176,7 @@ pub(crate) struct LineItemData {
     /// This item consists entirely of whitespace which was removed at the end of the line.
     ///
     /// This item should not be rendered, and cursor operations should skip past it.
-    /// See [`WhiteSpaceCollapse`](crate::style::WhiteSpaceCollapse::Collapse).
+    /// See [`WhiteSpaceCollapse`](crate::WhiteSpaceCollapse::Collapse).
     pub(crate) removed: bool,
     /// If `Some`, this is item is a reshaped run, and this is that run's index into
     /// [`LayoutData::reshaped`].
