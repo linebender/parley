@@ -92,6 +92,9 @@ impl Cursor {
                 // Ran out of text without leaving the removed whitespace, so don't move the cursor.
                 return self;
             }
+            // TODO: Getting the visual_clusters (and the geometry) is O(n) in run length, so for a
+            // run with n removed whitespace characters, this is O(n²).
+            // We should instead be skipping that run entirely using a more run-native walk.
             clusters = next.visual_clusters(layout);
             if !is_at_removed(&clusters) || next.geometry(layout, 0.) != origin {
                 return next;
