@@ -55,9 +55,6 @@ mod circle {
                     state.set_line_max_advance(line_width.max(MIN_LINE_WIDTH));
                 }
                 YieldData::FloatedBox(_) => {}
-                YieldData::MaxHeightExceeded(data) => {
-                    panic!("Unexpected max-height break at {}", data.line_height);
-                }
             }
         }
     }
@@ -139,7 +136,7 @@ mod waterfall {
                     }
                     state.set_line_x(next_offset);
                 }
-                YieldData::FloatedBox(_) | YieldData::MaxHeightExceeded(_) => {}
+                YieldData::FloatedBox(_) => {}
             }
         }
     }
@@ -200,7 +197,7 @@ mod zigzag {
                         state.set_line_x(0.0);
                     }
                 }
-                YieldData::FloatedBox(_) | YieldData::MaxHeightExceeded(_) => {}
+                YieldData::FloatedBox(_) => {}
             }
         }
     }
