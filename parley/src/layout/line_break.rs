@@ -1817,6 +1817,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                     gaps_start: None,
                     split_off_by_l1: false,
                     reshaped_run: None,
+                    removed: false,
                 });
                 line.item_range = Range::from(run_index..run_index + 1);
             }
@@ -2031,6 +2032,7 @@ fn commit_line<B: Brush>(
                 gaps_start: None,
                 split_off_by_l1: false,
                 reshaped_run: Some(reshaped_run),
+                removed: false,
             });
         }
 
@@ -2074,6 +2076,7 @@ fn commit_line<B: Brush>(
                 gaps_start: None,
                 split_off_by_l1: false,
                 reshaped_run: None,
+                removed: false,
             });
         }
 
@@ -2095,8 +2098,6 @@ fn commit_line<B: Brush>(
         reset_trailing_whitespace_bidi_levels(&layout.data, &mut lines.line_items, start_item_idx);
     }
 
-    let end_item_idx = lines.line_items.len();
-
     // Trailing whitespace under `WhiteSpaceCollapse::Preserve` directly preceding a forced break
     // hangs conditionally (CSS Text 4 § 4.3.2): only the part that doesn't fit hangs. Whitespace
     // that fits, stays inside the line box, and counts towards alignment and the layout width. The
@@ -2115,12 +2116,42 @@ fn commit_line<B: Brush>(
         removal,
         justification_end_char,
         opportunities: hanging_opportunities,
-    } = hanging_whitespace(
-        layout,
-        &lines.line_items[start_item_idx..end_item_idx],
-        overflow,
-    );
-    let hanging_advance = hanging_advance + removal.map_or(0., |r| r.advance);
+    } = hanging_whitespace(layout, &lines.line_items[start_item_idx..], overflow);
+
+    let mut advance_metric = advance;
+    if let Some(removal) = removal {
+        let items = &mut lines.line_items;
+        let mut item_range =
+            start_item_idx + removal.items.start..start_item_idx + removal.items.end;
+
+        if removal.removed_start_cluster > items[item_range.start].shaped_cluster_range.start {
+            let tail = split_line_item_at(
+                &layout.data,
+                &mut items[item_range.start],
+                removal.removed_start_cluster,
+            );
+            items.insert(item_range.start + 1, tail);
+            item_range.start += 1;
+            item_range.end += 1;
+        }
+
+        if removal.removed_end_cluster < items[item_range.end - 1].shaped_cluster_range.end {
+            let tail = split_line_item_at(
+                &layout.data,
+                &mut items[item_range.end - 1],
+                removal.removed_end_cluster,
+            );
+            items.insert(item_range.end, tail);
+        }
+        for item in &mut items[item_range] {
+            if !item.shaped_cluster_range.is_empty() {
+                item.removed = true;
+            }
+        }
+        advance_metric -= removal.advance;
+    }
+
+    let end_item_idx = lines.line_items.len();
     // The word separators counted as the line was built include the line's hanging whitespace, and
     // hanging whitespace is not stretched by justification.
     let num_justification_opportunities = state.num_word_separators - hanging_opportunities;
@@ -2152,7 +2183,7 @@ fn commit_line<B: Brush>(
         has_spacing,
         metrics: LineMetrics {
             indent: line_indent,
-            advance,
+            advance: advance_metric,
             hanging_advance,
             ..Default::default()
         },
@@ -2240,6 +2271,26 @@ fn edge_is_unsafe_to_break(shaped_text: &ShapedText, char: u32, cluster: u32) ->
         Some(c) => c.chars_range().start != char || !c.is_safe_to_break_before(),
         None => shaped_text.characters().len() as u32 != char,
     }
+}
+
+/// Make a line item contain only the clusters before `at`, returning the line item containing the remainder.
+fn split_line_item_at<B: Brush>(
+    data: &LayoutData<B>,
+    item: &mut LineItemData,
+    at: u32,
+) -> LineItemData {
+    debug_assert!(item.shaped_cluster_range.start < at && at < item.shaped_cluster_range.end);
+    let slice = item.slice(data);
+    let offset = (at - item.shaped_cluster_range.start) as usize;
+    let chars = slice.shaped_clusters()[offset].chars_range();
+    let byte = slice.text_byte_range(chars).start;
+    let mut tail = item.clone();
+    tail.shaped_cluster_range.start = at;
+    tail.text_range.start = byte;
+    tail.split_off_by_l1 = false;
+    item.shaped_cluster_range.end = at;
+    item.text_range.end = byte;
+    tail
 }
 
 /// Whitespace removed following <https://www.w3.org/TR/css-text-4/#white-space-phase-2>.
