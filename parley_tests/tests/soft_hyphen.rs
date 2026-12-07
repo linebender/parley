@@ -7,13 +7,12 @@
 
 use crate::test_name;
 use crate::util::{ColorBrush, TestEnv};
-use parley::{Alignment, AlignmentOptions, BreakReason, Layout};
+use parley::{BreakReason, Layout};
 
 fn build(env: &mut TestEnv, text: &str, max_advance: impl Into<Option<f32>>) -> Layout<ColorBrush> {
     let builder = env.ranged_builder(text);
     let mut layout = builder.build(text);
     layout.break_all_lines(max_advance.into());
-    layout.set_alignment(Alignment::Start, AlignmentOptions::default());
     layout
 }
 
