@@ -274,7 +274,6 @@ impl ShapedText {
         &self.features
     }
 
-    #[expect(clippy::cast_possible_truncation, reason = "Deferred")]
     pub(crate) fn push_run(
         &mut self,
         text: &str,
@@ -411,7 +410,6 @@ pub struct ShapedRun {
 }
 
 /// Append the clusters and glyphs of `glyph_buffer`.
-#[expect(clippy::cast_possible_truncation, reason = "Deferred")]
 pub(crate) fn push_glyph_buffer(
     shaped_clusters: &mut Vec<ShapedCluster>,
     glyphs: &mut Vec<Glyph>,
@@ -510,7 +508,6 @@ fn process_shaped_clusters<'a>(
     }
 
     /// Flush `cluster`, whose characters end at `char_end`, onto `shaped_clusters`.
-    #[expect(clippy::cast_possible_truncation, reason = "Deferred")]
     #[inline(always)]
     fn flush(
         cluster: &Cluster,
@@ -557,6 +554,11 @@ fn process_shaped_clusters<'a>(
                 .with_safe_to_concat_before(cluster.safe_to_concat_before)
                 .with_inline_glyph(inline_glyph)
                 .with_inline_object(is_inline_object)
+                .with_internal_soft_wrap_opportunity(
+                    characters[cluster.characters_start + 1..char_end]
+                        .iter()
+                        .any(|character| character.flags.is_soft_wrap_opportunity()),
+                )
                 .with_first_char(
                     first_character.flags.is_soft_wrap_opportunity(),
                     first_character.whitespace,

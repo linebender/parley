@@ -376,7 +376,6 @@ fn shape_segment(
         // Use the entire run text including newlines.
         let run_text = &text[range.byte_range];
         buffer.reserve(run_text.len());
-        #[expect(clippy::cast_possible_truncation, reason = "Deferred")]
         for (i, ch) in run_text.chars().enumerate() {
             // Ensure that each cluster's index matches the index into `infos`. This is required
             // for efficient cluster lookup within `data.rs`.

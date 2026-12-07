@@ -132,10 +132,6 @@ fn parse_language_prefix(s: &str) -> Result<(Language, &str), ParseLanguageError
     let mut out = Language {
         bytes: [0; 12],
         len: 0,
-        #[allow(
-            clippy::cast_possible_truncation,
-            reason = "language subtag length is 2 or 3"
-        )]
         language_len: language_bytes.len() as u8,
         script_len: 0,
         region_len: 0,
@@ -178,13 +174,7 @@ fn parse_language_prefix(s: &str) -> Result<(Language, &str), ParseLanguageError
         }
         out.bytes[out.len as usize] = b'-';
         out.len += 1;
-        #[allow(
-            clippy::cast_possible_truncation,
-            reason = "region subtag length is 2 or 3"
-        )]
-        {
-            out.region_len = b.len() as u8;
-        }
+        out.region_len = b.len() as u8;
         if is_alpha2 {
             out.bytes[out.len as usize] = b[0].to_ascii_uppercase();
             out.bytes[out.len as usize + 1] = b[1].to_ascii_uppercase();
@@ -214,13 +204,7 @@ fn parse_language_prefix(s: &str) -> Result<(Language, &str), ParseLanguageError
         }
         out.bytes[out.len as usize] = b'-';
         out.len += 1;
-        #[allow(
-            clippy::cast_possible_truncation,
-            reason = "region subtag length is 2 or 3"
-        )]
-        {
-            out.region_len = b.len() as u8;
-        }
+        out.region_len = b.len() as u8;
         if is_alpha2 {
             out.bytes[out.len as usize] = b[0].to_ascii_uppercase();
             out.bytes[out.len as usize + 1] = b[1].to_ascii_uppercase();

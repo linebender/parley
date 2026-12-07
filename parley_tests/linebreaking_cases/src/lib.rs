@@ -80,10 +80,6 @@ const DIGIT: &[u8] = b"0123456789";
 const MIN_FONT_SIZE: f32 = 10.0;
 const MAX_FONT_SIZE: f32 = 30.0;
 const FONT_SIZE_STEP: f32 = 0.02;
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "We know this doesn't overflow."
-)]
 const FONT_SIZE_STEPS: u32 = ((MAX_FONT_SIZE - MIN_FONT_SIZE) / FONT_SIZE_STEP) as u32;
 
 /// Inclusive bounds on the container width as a multiplier of the font size.

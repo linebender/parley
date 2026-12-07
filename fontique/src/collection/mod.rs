@@ -446,8 +446,10 @@ impl Inner {
         let selector = key.into();
         let script = selector.script();
         let lang_key = selector.locale();
+        // Sync the collection and resets the fallback cache if another handle changed the shared
+        // data.
+        self.sync_shared();
         if self.fallback_cache.script != Some(script) || self.fallback_cache.language != lang_key {
-            self.sync_shared();
             self.fallback_cache.reset();
             #[cfg(feature = "system")]
             if let Some(families) = self.data.fallbacks.get(selector) {
@@ -583,10 +585,9 @@ impl Inner {
         if let Some(shared) = &self.shared {
             shared.data.lock().unwrap().clear();
             shared.bump_version();
-        } else {
-            self.data.clear();
         }
         self.data.clear();
+        self.fallback_cache.reset();
     }
 
     fn sync_shared(&mut self) {
@@ -979,4 +980,19 @@ fn load_fonts_from_paths_registers_each_face_once() {
             );
         }
     }
+}
+
+#[test]
+fn clear_empties_fallbacks() {
+    let mut collection = Collection::new(CollectionOptions {
+        shared: false,
+        system_fonts: false,
+    });
+    let latin = Script::from_bytes(*b"Latn");
+    collection.set_fallbacks(latin, core::iter::once(FamilyId::new()));
+    // This read fills the cache.
+    assert_eq!(collection.fallback_families(latin).count(), 1);
+
+    collection.clear();
+    assert_eq!(collection.fallback_families(latin).count(), 0);
 }

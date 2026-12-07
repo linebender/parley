@@ -2,12 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 #![allow(missing_docs, reason = "We have many as-yet undocumented items.")]
-#![expect(
-    missing_debug_implementations,
-    unreachable_pub,
-    clippy::cast_possible_truncation,
-    reason = "Deferred"
-)]
+#![expect(missing_debug_implementations, unreachable_pub, reason = "Deferred")]
 
 use accesskit::{Node, Role, TreeId, TreeInfo, TreeUpdate};
 use anyhow::Result;

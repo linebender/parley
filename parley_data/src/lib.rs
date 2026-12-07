@@ -29,10 +29,8 @@
 //! cargo fmt -p parley_data
 //! ```
 
-// LINEBENDER LINT SET - lib.rs - v4
+// LINEBENDER LINT SET - lib.rs - v5
 // See https://linebender.org/wiki/canonical-lints/
-// These lints shouldn't apply to examples or tests.
-#![cfg_attr(not(test), warn(unused_crate_dependencies))]
 // These lints shouldn't apply to examples.
 #![warn(clippy::print_stdout, clippy::print_stderr)]
 // Targeting e.g. 32-bit means structs containing usize can give false positives for 64-bit.
@@ -145,7 +143,6 @@ impl Properties {
     }
 
     #[inline(always)]
-    #[expect(clippy::cast_possible_truncation, reason = "valid input doesn't.")]
     /// `bits` must be less than 32; this is enough for all of the current property fields.
     fn bits(self, shift: u32, bits: u32) -> u32 {
         ((self.0 >> shift) & ((1 << bits) - 1)) as u32
@@ -160,10 +157,6 @@ impl Properties {
     /// Returns the general category for the character.
     #[inline(always)]
     pub fn general_category(&self) -> GeneralCategory {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "general category data only occupies GC_BITS bits."
-        )]
         GeneralCategory::try_from(self.bits(Self::GC_SHIFT, Self::GC_BITS) as u8).unwrap()
     }
 
