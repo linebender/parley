@@ -1161,7 +1161,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                 // in the non-hanging part.
                 return false;
             }
-            let end_edit = soft_hyphen_edit(text, shaped_text, line.chars.end);
+            let end_edit = soft_hyphen_edit(text, shaped_text, &mut this.reshaper, line.chars.end);
             let (_, advance) = reshape_line(&mut this.reshaper, text, shaped_text, line, end_edit);
             advance > max_advance
         }
@@ -1477,8 +1477,8 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                             // The first opportunity is kept even if it results in an overflowing
                             // fragment. Otherwise, an opportunity whose rendered soft hyphen would
                             // overflow isn't marked.
-                            let fits = self.state.prev_boundary.is_none()
-                                || soft_hyphen_reshaper.as_deref_mut().is_none_or(|reshaper| {
+                            let fits = match &mut soft_hyphen_reshaper {
+                                Some(reshaper) if self.state.prev_boundary.is_some() => {
                                     soft_hyphen_break_fits(
                                         &self.layout.data.text,
                                         &self.layout.data.shaped_text,
@@ -1487,7 +1487,9 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                                         cluster.chars_range().start,
                                         fit_max_advance,
                                     )
-                                });
+                                }
+                                _ => true,
+                            };
                             if fits {
                                 self.state.mark_line_break_opportunity();
                             }
@@ -1988,16 +1990,30 @@ impl<B: Brush> Drop for BreakLines<'_, B> {
 
 /// The edit turning a soft hyphen at the end of a line broken at `line_end_char` into a hyphen.
 ///
-/// A soft hyphen is invisible unless the line is broken right after it, where it becomes a hyphen.
+/// A soft hyphen is invisible unless the line is broken right after it. There it becomes a hyphen,
+/// or a hyphen-minus if the font has no hyphen. If the font has neither, it stays invisible.
 fn soft_hyphen_edit(
     text: &str,
     shaped_text: &ShapedText,
+    reshaper: &mut Reshaper,
     line_end_char: u32,
 ) -> Option<Edit<'static>> {
     let last = shaped_text.characters()[..line_end_char as usize].last()?;
-    text[last.text_byte_range()]
-        .starts_with('\u{AD}')
-        .then_some(Edit::new(1, "\u{2010}"))
+    if !text[last.text_byte_range()].starts_with('\u{AD}') {
+        return None;
+    }
+    let run_index = shaped_text
+        .runs()
+        .partition_point(|run| run.characters_range.end < line_end_char);
+    let font = &shaped_text.fonts()[shaped_text.runs()[run_index].font_index];
+    let hyphen = if reshaper.has_char(font, '\u{2010}') {
+        "\u{2010}"
+    } else if reshaper.has_char(font, '\u{002d}') {
+        "\u{002d}"
+    } else {
+        return None;
+    };
+    Some(Edit::new(1, hyphen))
 }
 
 /// Whether a line of advance `line_x` broken at `line_end_char` still fits once a soft hyphen there
@@ -2010,7 +2026,7 @@ fn soft_hyphen_break_fits(
     line_end_char: u32,
     fit_max_advance: f32,
 ) -> bool {
-    let Some(edit) = soft_hyphen_edit(text, shaped_text, line_end_char) else {
+    let Some(edit) = soft_hyphen_edit(text, shaped_text, reshaper, line_end_char) else {
         return true;
     };
     let end = reshaper.measure_end(text, shaped_text, line_end_char, Some(edit));
@@ -2033,9 +2049,12 @@ fn commit_line<B: Brush>(
     state.clusters.end = state.clusters.end.min(shaped_clusters.len() as u32);
     state.items.end = state.items.end.min(layout.data.runs.len());
 
-    let end_edit = matches!(break_reason, BreakReason::Regular | BreakReason::Emergency)
-        .then(|| soft_hyphen_edit(&layout.data.text, shaped_text, state.chars.end))
-        .flatten();
+    let end_edit = match break_reason {
+        BreakReason::Regular | BreakReason::Emergency => {
+            soft_hyphen_edit(&layout.data.text, shaped_text, reshaper, state.chars.end)
+        }
+        BreakReason::Explicit | BreakReason::None => None,
+    };
     // Reshape the line if its edges fell at positions that are unsafe to break at, or if its end
     // is edited.
     let (reshaped_line, reshaped_advance) =
