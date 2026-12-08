@@ -34,6 +34,27 @@ fn soft_hyphen_break_renders_hyphen() {
 }
 
 #[test]
+fn soft_hyphen_break_by_length_renders_hyphen() {
+    let mut env = TestEnv::new(test_name!(), None);
+
+    let text = "soft\u{AD}hyphen";
+    let mut layout = build(&mut env, text, None);
+    let mut breaker = layout.break_lines();
+    breaker.break_next_with_length(5);
+    breaker.break_next_with_length(6);
+    breaker.finish();
+
+    let line = layout.get(0).unwrap();
+    assert_eq!(line.break_reason(), BreakReason::Regular);
+    assert_eq!(
+        line.metrics().advance,
+        build(&mut env, "soft\u{2010}", None).width()
+    );
+
+    env.check_layout_snapshot(&layout);
+}
+
+#[test]
 fn soft_hyphen_invisible_when_line_fits() {
     let mut env = TestEnv::new(test_name!(), None);
 
