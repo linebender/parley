@@ -13,7 +13,7 @@ use parlance::BidiLevel;
 use crate::inline_box::{LayoutInlineBox, inline_object_box_index};
 use crate::layout::Style;
 use crate::layout::data::{AlignedSubtreeOffset, run_box_metrics};
-use crate::layout::spacing::{EffectiveSpacing, Justification, is_word_separator};
+use crate::layout::spacing::{EffectiveSpacing, Justification, Spacing, is_word_separator};
 use crate::layout::style_metrics::{BoxMetrics, StyleMetrics, inline_box_placement};
 use crate::layout::whitespace::{atom_hanging_advance, whitespace_hangs};
 use crate::layout::{BreakReason, Layout, LayoutData, LineData, LineItemData, LineMetrics, Run};
@@ -79,12 +79,6 @@ struct LineState {
     /// [source advance](Reshaper#advances).
     clusters: Range<u32>,
     box_metrics: LineBoxMetrics,
-    /// This is set to true if we encounter something on the line (either a glyph or an inline box)
-    /// that is taller than the `line_max_height`. When in this state `break_next` should yield control
-    /// flow to the caller to handle the constraint violation.
-    ///
-    /// This never happens when calling `break_all_lines` as it never sets `line_max_height`, and it defaults to `f32::MAX`.
-    max_height_exceeded: bool,
 
     /// We lag the text-wrap-mode by one cluster due to line-breaking boundaries only
     /// being triggered on the cluster after the linebreak.
@@ -582,15 +576,6 @@ pub enum YieldData {
     /// The `reason` field of the [`LineBreakData`] contains a specific reason about what caused a
     /// line break at this location.
     LineBreak(LineBreakData),
-    /// Control flow was yielded because content on the line caused the line to exceed the max height
-    ///
-    /// The caller is responsible for finding a new location for the line with a greater available height
-    /// adjusting the line geometry to the new position and resuming iteration.
-    ///
-    /// Note: that by default no max height is set (and one is not required for laying out text into
-    /// rectangular regions), so you will only encounter this if you explicitly set a max height
-    /// using [`BreakerState::set_line_max_height`].
-    MaxHeightExceeded(MaxHeightBreakData),
     /// Control flow was yielded because a [floated box](crate::FloatedBox) was encountered.
     ///
     /// Parley does not position these boxes itself. The caller is responsible for
@@ -612,16 +597,6 @@ pub struct LineBreakData {
     pub line_y_start: f64,
     /// The position of the bottom of the line
     pub line_y_end: f64,
-}
-
-#[derive(Clone, Debug)]
-/// Information about a "max height break" (where control flow has been yielded due to the
-/// line's configured max height being exceeded by content by laid out into the line).
-pub struct MaxHeightBreakData {
-    /// The current advance of the in-progress line
-    pub advance: f32,
-    /// The current line height of the in-progress line
-    pub line_height: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -674,8 +649,6 @@ pub struct BreakerState {
     layout_max_advance: f32,
     /// The max advance (max width) of the current line. This must be <= the `layout_max_advance`.
     line_max_advance: f32,
-    /// The max height available to the current line.
-    line_max_height: f32,
 
     /// The state of the current line
     line: LineState,
@@ -707,7 +680,6 @@ impl Clone for BreakerState {
             line_y: self.line_y,
             layout_max_advance: self.layout_max_advance,
             line_max_advance: self.line_max_advance,
-            line_max_height: self.line_max_height,
             line: self.line.clone(),
             contributed: self.contributed.clone(),
             subtrees: self.subtrees.clone(),
@@ -729,7 +701,6 @@ impl Clone for BreakerState {
             line_y,
             layout_max_advance,
             line_max_advance,
-            line_max_height,
             line,
             contributed,
             subtrees,
@@ -746,7 +717,6 @@ impl Clone for BreakerState {
         self.line_y = *line_y;
         self.layout_max_advance = *layout_max_advance;
         self.line_max_advance = *line_max_advance;
-        self.line_max_height = *line_max_height;
         self.line.clone_from(line);
         self.contributed.clone_from(contributed);
         self.subtrees.clone_from(subtrees);
@@ -768,7 +738,6 @@ impl Default for BreakerState {
             line_y: 0.0,
             layout_max_advance: 0.0,
             line_max_advance: 0.0,
-            line_max_height: f32::MAX,
             line: LineState::default(),
             contributed: Vec::new(),
             subtrees: SubtreeHistory::default(),
@@ -811,7 +780,6 @@ impl BreakerState {
             &mut self.contributed,
             &mut self.subtrees,
         );
-        self.update_max_height_exceeded();
     }
 
     /// Add the newline atom starting at shaped cluster `first` of `slice` to the current line.
@@ -986,12 +954,6 @@ impl BreakerState {
         self.subtrees.restore(prev_state.subtrees_len);
     }
 
-    #[inline(always)]
-    fn update_max_height_exceeded(&mut self) {
-        self.line.max_height_exceeded = self.line_max_height != f32::MAX
-            && self.line.box_metrics.line_height() > self.line_max_height;
-    }
-
     /// Get the max-advance of the entire layout
     #[inline(always)]
     pub fn layout_max_advance(&self) -> f32 {
@@ -1012,18 +974,6 @@ impl BreakerState {
     #[inline(always)]
     pub fn set_line_max_advance(&mut self, advance: f32) {
         self.line_max_advance = advance;
-    }
-
-    /// Get the max-height of the current line
-    #[inline(always)]
-    pub fn line_max_height(&self) -> f32 {
-        self.line_max_height
-    }
-    /// Set the max-height of the current line.
-    #[inline(always)]
-    pub fn set_line_max_height(&mut self, height: f32) {
-        self.line_max_height = height;
-        self.update_max_height_exceeded();
     }
 
     /// Get the x-offset of the current line
@@ -1102,7 +1052,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
             &mut state.contributed,
             &mut state.subtrees,
         );
-        state.update_max_height_exceeded();
 
         let data = &self.layout.data;
         let (text, shaped_text) = (&data.text, &data.shaped_text);
@@ -1273,14 +1222,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
     }
 
     #[inline(always)]
-    fn max_height_break_data(&self, line_height: f32) -> Option<YieldData> {
-        Some(YieldData::MaxHeightExceeded(MaxHeightBreakData {
-            advance: self.state.line.x,
-            line_height,
-        }))
-    }
-
-    #[inline(always)]
     pub fn state(&self) -> &BreakerState {
         &self.state
     }
@@ -1378,29 +1319,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
             let run = Run::new(self.layout, 0, 0, run_idx, None);
             let slice = run.line_slice();
 
-            // The height to report if the maximum line height is exceeded.
-            let mut line_height = run.data.line_height;
-            // An inline object is a run of its own. It exceeds the maximum line height by
-            // itself if its box is too tall.
-            if self.state.line_max_height != f32::MAX
-                && slice
-                    .shaped_clusters()
-                    .first()
-                    .is_some_and(|cluster| cluster.is_inline_object())
-            {
-                let first_character = &slice.characters()[0];
-                // This may have been set by an earlier yield before this object.
-                self.state.update_max_height_exceeded();
-                let inline_boxes = &self.layout.data.inline_boxes;
-                let index =
-                    inline_object_box_index(inline_boxes, first_character.text_byte_start as usize);
-                let height = inline_boxes[index].inline_box.height;
-                if !self.state.line.max_height_exceeded && height > self.state.line_max_height {
-                    self.state.line.max_height_exceeded = true;
-                    line_height = height;
-                }
-            }
-
             // If the line's start was reshaped, we first walk those reshaped clusters, then come
             // back for the rest of the run.
             let in_reshaped_start = self.state.line.in_reshaped_start;
@@ -1430,7 +1348,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
             // We treat the first shaped cluster of the line as an atom for layout purposes, even if
             // it isn't the start of a grapheme. This can happen if we broke inside a grapheme.
             let mut is_atom_start = true;
-            let mut max_height_exceeded = false;
             for (cluster_idx, cluster) in (first..).zip(clusters) {
                 is_atom_start |= cluster.is_grapheme_start();
                 let mut advance = cluster.advance;
@@ -1446,7 +1363,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                     }
                     let whitespace = cluster.whitespace();
                     is_separator = is_word_separator(whitespace);
-                    max_height_exceeded = self.state.line.max_height_exceeded;
                     let style = &styles[cluster.style_index as usize];
 
                     // Lag text_wrap_mode style by one atom
@@ -1455,9 +1371,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
 
                     // Take mandatory line breaks before checking for line wrapping.
                     if whitespace == Whitespace::Newline {
-                        if max_height_exceeded {
-                            return self.max_height_break_data(line_height);
-                        }
                         self.state.append_newline_atom_to_line(
                             slice,
                             cluster_idx,
@@ -1541,9 +1454,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                 //
                 // We simply append the shaped cluster to the current line
                 if next_x <= fit_max_advance {
-                    if max_height_exceeded {
-                        return self.max_height_break_data(line_height);
-                    }
                     self.state.append_shaped_cluster_to_line(
                         cluster,
                         cluster_idx,
@@ -1578,9 +1488,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                     //
                     // We append it to the line, with the whitespace hanging past the end.
                     if hangs(slice.characters_in(cluster.chars_range()), styles) {
-                        if max_height_exceeded {
-                            return self.max_height_break_data(line_height);
-                        }
                         self.state.append_shaped_cluster_to_line(
                             cluster,
                             cluster_idx,
@@ -1625,9 +1532,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                     //
                     // We fall back to appending the content to the line.
                     else {
-                        if max_height_exceeded {
-                            return self.max_height_break_data(line_height);
-                        }
                         self.state.append_shaped_cluster_to_line(
                             cluster,
                             cluster_idx,
@@ -1797,11 +1701,6 @@ impl<'a, B: Brush> BreakLines<'a, B> {
 
         line.metrics.line_height = line_height;
 
-        if line.item_range.is_empty() {
-            let text_len = self.layout.data.text.len();
-            line.text_range = Range::from(text_len..text_len);
-        }
-
         // Whether metrics should be quantized to pixel boundaries
         let quantize = self.layout.data.quantize;
 
@@ -1842,7 +1741,9 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                     shaped_cluster_range: Range::from(cluster..cluster),
                     text_range: Range::from(text..text),
                     gaps_start: None,
+                    split_off_by_l1: false,
                     reshaped_run: None,
+                    removed: false,
                 });
                 line.item_range = Range::from(run_index..run_index + 1);
             }
@@ -2045,10 +1946,6 @@ fn commit_line<B: Brush>(
     let shaped_text = &layout.data.shaped_text;
     let shaped_clusters = shaped_text.shaped_clusters();
 
-    // Ensure that the shaped cluster and item endpoints are within range
-    state.clusters.end = state.clusters.end.min(shaped_clusters.len() as u32);
-    state.items.end = state.items.end.min(layout.data.runs.len());
-
     let end_edit = match break_reason {
         BreakReason::Regular | BreakReason::Emergency => {
             soft_hyphen_edit(&layout.data.text, shaped_text, reshaper, state.chars.end)
@@ -2080,9 +1977,6 @@ fn commit_line<B: Brush>(
     let start_item_idx = lines.line_items.len();
 
     // Iterate over the items to commit
-    let mut committed_text_run = false;
-    // The line's source text range, as the union of the ranges of the text runs committed to it.
-    let mut text_range = (usize::MAX, 0);
     // Mark line as needing bidi re-ordering if it contains any runs with non-zero bidi level
     // (zero is the default level, so this is equivalent to marking lines that have multiple levels)
     let mut needs_reorder = false;
@@ -2101,17 +1995,12 @@ fn commit_line<B: Brush>(
             lines: &mut LineLayout,
             run_idx: usize,
             reshaped_run: u32,
-            text_range: &mut (usize, usize),
-            committed_text_run: &mut bool,
             needs_reorder: &mut bool,
             has_spacing: &mut bool,
         ) {
             let bidi_level = data.shaped_text.runs()[run_idx].bidi_level;
             let slice = data.reshaped.run_slice(&data.shaped_text, reshaped_run);
             let item_text_range = slice.text_byte_range(slice.char_range());
-            text_range.0 = text_range.0.min(item_text_range.start);
-            text_range.1 = text_range.1.max(item_text_range.end);
-            *committed_text_run = true;
             *needs_reorder |= bidi_level != BidiLevel::new(0);
             *has_spacing |= !data.runs[run_idx].spacing.is_zero();
             lines.line_items.push(LineItemData {
@@ -2120,7 +2009,9 @@ fn commit_line<B: Brush>(
                 shaped_cluster_range: Range::from(slice.shaped_clusters_range()),
                 text_range: Range::from(item_text_range),
                 gaps_start: None,
+                split_off_by_l1: false,
                 reshaped_run: Some(reshaped_run),
+                removed: false,
             });
         }
 
@@ -2134,8 +2025,6 @@ fn commit_line<B: Brush>(
                     lines,
                     run_idx,
                     reshaped_run,
-                    &mut text_range,
-                    &mut committed_text_run,
                     &mut needs_reorder,
                     &mut has_spacing,
                 );
@@ -2146,8 +2035,6 @@ fn commit_line<B: Brush>(
         }
 
         if !cluster_range.is_empty() {
-            committed_text_run = true;
-
             // Map the shaped cluster range to the source-text range.
             let slice = shaped_text.run_slice(run_idx as u32);
             let char_range = shaped_clusters[cluster_range.start as usize]
@@ -2157,11 +2044,6 @@ fn commit_line<B: Brush>(
                     .chars_range()
                     .end;
             let item_text_range = slice.text_byte_range(char_range);
-
-            // Compute the text range for the line
-            // Q: Can we not simplify this computation by assuming that items are in order?
-            text_range.0 = text_range.0.min(item_text_range.start);
-            text_range.1 = text_range.1.max(item_text_range.end);
             needs_reorder |= shaped_run.bidi_level != BidiLevel::new(0);
             has_spacing |= !layout.data.runs[run_idx].spacing.is_zero();
 
@@ -2171,7 +2053,9 @@ fn commit_line<B: Brush>(
                 shaped_cluster_range: cluster_range,
                 text_range: Range::from(item_text_range),
                 gaps_start: None,
+                split_off_by_l1: false,
                 reshaped_run: None,
+                removed: false,
             });
         }
 
@@ -2183,15 +2067,15 @@ fn commit_line<B: Brush>(
                 lines,
                 run_idx,
                 reshaped_run,
-                &mut text_range,
-                &mut committed_text_run,
                 &mut needs_reorder,
                 &mut has_spacing,
             );
         }
     }
-    // let end_run_idx = lines.line_items.last().map(|item| item.index).unwrap_or(0);
-    let end_item_idx = lines.line_items.len();
+
+    if needs_reorder {
+        reset_trailing_whitespace_bidi_levels(&layout.data, &mut lines.line_items, start_item_idx);
+    }
 
     // Trailing whitespace under `WhiteSpaceCollapse::Preserve` directly preceding a forced break
     // hangs conditionally (CSS Text 4 § 4.3.2): only the part that doesn't fit hangs. Whitespace
@@ -2206,14 +2090,58 @@ fn commit_line<B: Brush>(
         BreakReason::Regular | BreakReason::Emergency => f32::INFINITY,
         BreakReason::Explicit | BreakReason::None => advance - max_advance,
     };
-    let (hanging_advance, justification_end_char, hanging_opportunities) = hanging_whitespace(
-        layout,
-        &lines.line_items[start_item_idx..end_item_idx],
-        overflow,
-    );
+    let HangingWhitespace {
+        advance: hanging_advance,
+        removal,
+        justification_end_char,
+        opportunities: hanging_opportunities,
+    } = hanging_whitespace(layout, &lines.line_items[start_item_idx..], overflow);
+
+    let mut advance_metric = advance;
+    if let Some(removal) = removal {
+        let items = &mut lines.line_items;
+        let mut item_range =
+            start_item_idx + removal.items.start..start_item_idx + removal.items.end;
+
+        if removal.removed_start_cluster > items[item_range.start].shaped_cluster_range.start {
+            let tail = split_line_item_at(
+                &layout.data,
+                &mut items[item_range.start],
+                removal.removed_start_cluster,
+            );
+            items.insert(item_range.start + 1, tail);
+            item_range.start += 1;
+            item_range.end += 1;
+        }
+
+        if removal.removed_end_cluster < items[item_range.end - 1].shaped_cluster_range.end {
+            let tail = split_line_item_at(
+                &layout.data,
+                &mut items[item_range.end - 1],
+                removal.removed_end_cluster,
+            );
+            items.insert(item_range.end, tail);
+        }
+        for item in &mut items[item_range] {
+            if !item.shaped_cluster_range.is_empty() {
+                item.removed = true;
+            }
+        }
+        advance_metric -= removal.advance;
+    }
+
+    let end_item_idx = lines.line_items.len();
     // The word separators counted as the line was built include the line's hanging whitespace, and
     // hanging whitespace is not stretched by justification.
     let num_justification_opportunities = state.num_word_separators - hanging_opportunities;
+
+    let text_range = match &lines.line_items[start_item_idx..] {
+        [first, .., last] => first.text_range.start..last.text_range.end,
+        [item] => item.text_range.into(),
+        // A line without items is possible for empty text and for a line following a trailing
+        // forced break.
+        [] => layout.data.text.len()..layout.data.text.len(),
+    };
 
     // Reorder the items within the line (if required). Reordering is required if the line contains
     // a mix of bidi levels (a mix of LTR and RTL text)
@@ -2223,7 +2151,7 @@ fn commit_line<B: Brush>(
 
     lines.lines.push(LineData {
         item_range: Range::from(start_item_idx..end_item_idx),
-        text_range: Range::from(text_range.0..text_range.1),
+        text_range: Range::from(text_range),
         max_advance,
         break_reason,
         num_justification_opportunities,
@@ -2234,7 +2162,7 @@ fn commit_line<B: Brush>(
         has_spacing,
         metrics: LineMetrics {
             indent: line_indent,
-            advance,
+            advance: advance_metric,
             hanging_advance,
             ..Default::default()
         },
@@ -2242,10 +2170,8 @@ fn commit_line<B: Brush>(
     });
 
     // Reset state for the new line
-    if committed_text_run {
-        state.chars.start = state.chars.end;
-        state.clusters.start = state.clusters.end;
-    }
+    state.chars.start = state.chars.end;
+    state.clusters.start = state.clusters.end;
 
     // The first item of line N+1 needs to be the SAME as the last item for line N. This is
     // because the item may be split across the two lines with some clusters in line N and some
@@ -2327,10 +2253,51 @@ fn edge_is_unsafe_to_break(shaped_text: &ShapedText, char: u32, cluster: u32) ->
     }
 }
 
-/// Returns the advance of the whitespace hanging past the end of the line made up of `line_items`,
-/// the index one past its logically last character that's eligible for justification (see
-/// [`Justification::justification_end_char`]), and the number of justification opportunities
-/// that are no longer eligible, as they are at or beyond that character.
+/// Make a line item contain only the clusters before `at`, returning the line item containing the remainder.
+fn split_line_item_at<B: Brush>(
+    data: &LayoutData<B>,
+    item: &mut LineItemData,
+    at: u32,
+) -> LineItemData {
+    debug_assert!(item.shaped_cluster_range.start < at && at < item.shaped_cluster_range.end);
+    let slice = item.slice(data);
+    let offset = (at - item.shaped_cluster_range.start) as usize;
+    let chars = slice.shaped_clusters()[offset].chars_range();
+    let byte = slice.text_byte_range(chars).start;
+    let mut tail = item.clone();
+    tail.shaped_cluster_range.start = at;
+    tail.text_range.start = byte;
+    tail.split_off_by_l1 = false;
+    item.shaped_cluster_range.end = at;
+    item.text_range.end = byte;
+    tail
+}
+
+/// Whitespace removed following <https://www.w3.org/TR/css-text-4/#white-space-phase-2>.
+struct RemovedWhitespace {
+    /// The advance the now removed whitespace was originally laid out with.
+    advance: f32,
+    /// The items in the line which contain at least some removed whitespace.
+    items: core::ops::Range<usize>,
+    /// The first cluster index which is removed; this splits the first item in `items`.
+    removed_start_cluster: u32,
+    removed_end_cluster: u32,
+}
+
+/// The whitespace hanging past or removed at the end of a line, as computed by [`hanging_whitespace`].
+struct HangingWhitespace {
+    /// The advance of the hanging whitespace.
+    advance: f32,
+    removal: Option<RemovedWhitespace>,
+    /// The index one past the line's logically last character that's eligible for justification
+    /// (see [`Justification::justification_end_char`]).
+    justification_end_char: u32,
+    /// The number of justification opportunities that are no longer eligible, as they are at or
+    /// beyond `justification_end_char`.
+    opportunities: u32,
+}
+
+/// Determine the properties of whitespace at the end of the line made up of `line_items`.
 ///
 /// `line_items` must be in logical order.
 ///
@@ -2352,8 +2319,13 @@ fn hanging_whitespace<B: Brush>(
     layout: &Layout<B>,
     line_items: &[LineItemData],
     overflow: f32,
-) -> (f32, u32, u32) {
+) -> HangingWhitespace {
     let mut hanging_whitespace_advance = 0.;
+    let mut removed_advance = 0.;
+    let mut in_removed_suffix = true;
+    let mut removed_items = line_items.len()..line_items.len();
+    let mut removed_first_cluster = 0;
+    let mut removed_last_cluster = 0;
     // Atoms with characters before this index may be stretched by justification.
     let mut justification_end_char = u32::MAX;
     let mut hanging_opportunities = 0;
@@ -2369,15 +2341,7 @@ fn hanging_whitespace<B: Brush>(
     let mut in_conditional_suffix = true;
     let mut conditional_advance: Option<f32> = None;
 
-    'items: for line_item in line_items.iter().rev() {
-        // Trailing whitespace can only hang if it ends up at the line's end edge after bidi
-        // reordering. We don't currently apply UAX #9 L1 (resetting trailing whitespace to
-        // paragraph level), so only logically-last items that match the paragraph level are
-        // guaranteed to be at that edge.
-        if line_item.bidi_level != layout.data.base_level {
-            break;
-        }
-
+    'items: for (item_idx, line_item) in line_items.iter().enumerate().rev() {
         let effective_spacing = EffectiveSpacing::new(
             layout.data.runs[line_item.index].spacing,
             Justification::NONE,
@@ -2385,8 +2349,26 @@ fn hanging_whitespace<B: Brush>(
         let slice = line_item.slice(&layout.data);
 
         for atom in slice.atoms_end().rev() {
-            let (hanging, all_hang) =
-                atom_hanging_advance(slice, &atom, &layout.data.styles, effective_spacing);
+            // When line breaking we measured the grapheme with its spacing as a whole. L1
+            // reordering may have split the grapheme, in which case we only apply spacing to its
+            // first part.
+            let continues_grapheme = line_item.split_off_by_l1 && atom.grapheme_continues_before();
+            let (hanging, all_hang) = atom_hanging_advance(
+                slice,
+                &atom,
+                &layout.data.styles,
+                if continues_grapheme {
+                    EffectiveSpacing::new(
+                        Spacing {
+                            word: 0.,
+                            letter: 0.,
+                        },
+                        Justification::NONE,
+                    )
+                } else {
+                    effective_spacing
+                },
+            );
             let whitespace = atom.shaped_clusters()[0].whitespace();
             if in_conditional_suffix && whitespace != Whitespace::Newline {
                 // The atom hangs from its logical end, so use the last cluster's style to
@@ -2408,11 +2390,35 @@ fn hanging_whitespace<B: Brush>(
                     }
                 }
             }
-            hanging_whitespace_advance += hanging;
+            let mut removed = false;
+            if in_removed_suffix && whitespace != Whitespace::Newline {
+                if all_hang
+                    && atom.characters().iter().all(|character| {
+                        layout.data.styles[character.style_index as usize]
+                            .white_space_collapse
+                            .removes_at_line_end(character.whitespace)
+                    })
+                {
+                    let clusters = atom.shaped_clusters_range();
+                    if removed_items.is_empty() {
+                        removed_items.end = item_idx + 1;
+                        removed_last_cluster = clusters.end;
+                    }
+                    removed_items.start = item_idx;
+                    removed_first_cluster = clusters.start;
+                    removed_advance += hanging;
+                    removed = true;
+                } else {
+                    in_removed_suffix = false;
+                }
+            }
+            if !removed {
+                hanging_whitespace_advance += hanging;
+            }
             // Justification can't stretch within an atom, so it stops at the start of the
             // last atom that hangs in its entirety or only partially.
             justification_end_char = atom.char_range().start;
-            if is_word_separator(whitespace) {
+            if !continues_grapheme && is_word_separator(whitespace) {
                 hanging_opportunities += 1;
             }
             if !all_hang {
@@ -2425,11 +2431,74 @@ fn hanging_whitespace<B: Brush>(
         hanging_whitespace_advance -= advance - advance.min(overflow).max(0.);
     }
 
-    (
-        hanging_whitespace_advance,
+    HangingWhitespace {
+        advance: hanging_whitespace_advance,
+        removal: (!removed_items.is_empty()).then_some(RemovedWhitespace {
+            advance: removed_advance,
+            items: removed_items,
+            removed_start_cluster: removed_first_cluster,
+            removed_end_cluster: removed_last_cluster,
+        }),
         justification_end_char,
-        hanging_opportunities,
-    )
+        opportunities: hanging_opportunities,
+    }
+}
+
+/// Resets the bidi level of the whitespace ending the line made up of `line_items[start..]` to the
+/// paragraph level, following [UAX #9 rule L1][l1].
+///
+/// Bidi reordering will then place that whitespace at the line's end edge.
+///
+/// As an edge case, this can cause graphemes to be torn apart: for example, a prepend character and
+/// whitespace are a grapheme, but may end up visually discontiguous after applying L1. We also
+/// don't reshape after this, which technically can cause characters to be kerned against whitespace
+/// that's no longer there, and which also means we do not break shaped clusters (so in the rare
+/// case only some of a shaped cluster's characters need to be reset, we reset none of them).
+///
+/// `line_items[start..]` must be in logical order.
+///
+/// [l1]: https://www.unicode.org/reports/tr9/#L1
+#[inline(never)]
+#[expect(clippy::cast_possible_truncation, reason = "deferred")]
+fn reset_trailing_whitespace_bidi_levels<B: Brush>(
+    data: &LayoutData<B>,
+    line_items: &mut Vec<LineItemData>,
+    start: usize,
+) {
+    let base_level = data.base_level;
+    if (line_items[start..].iter()).all(|item| item.bidi_level == base_level) {
+        return;
+    }
+    for idx in (start..line_items.len()).rev() {
+        let item = &line_items[idx];
+        let slice = item.slice(data);
+        let clusters = slice.shaped_clusters();
+        let is_reset = |cluster: &&ShapedCluster| {
+            (slice.characters_in(cluster.chars_range()).iter())
+                .all(|character| character.flags.is_bidi_reset_at_line_end())
+        };
+        let content_len = clusters.len() - clusters.iter().rev().take_while(is_reset).count();
+        if content_len == 0 {
+            // The whole item is whitespace, so whitespace before it ends the line as well.
+            line_items[idx].bidi_level = base_level;
+            continue;
+        }
+        if content_len < clusters.len() && item.bidi_level != base_level {
+            let split = item.shaped_cluster_range.start + content_len as u32;
+            let text = slice
+                .text_byte_range(clusters[content_len].chars_range())
+                .start;
+            let mut whitespace = item.clone();
+            whitespace.bidi_level = base_level;
+            whitespace.split_off_by_l1 = !clusters[content_len].is_grapheme_start();
+            whitespace.shaped_cluster_range.start = split;
+            whitespace.text_range.start = text;
+            line_items[idx].shaped_cluster_range.end = split;
+            line_items[idx].text_range.end = text;
+            line_items.insert(idx + 1, whitespace);
+        }
+        return;
+    }
 }
 
 /// Reorder items within line according to the bidi levels of the items

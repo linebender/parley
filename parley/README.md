@@ -31,7 +31,7 @@ See https://linebender.org/blog/doc-include/ for related discussion. -->
 [`LayoutContext::tree_builder`]: https://docs.rs/parley/latest/parley/struct.LayoutContext.html#method.tree_builder
 [`LayoutContext::style_run_builder`]: https://docs.rs/parley/latest/parley/struct.LayoutContext.html#method.style_run_builder
 [`alloc`]: https://doc.rust-lang.org/stable/alloc/
-[`bytemuck`]: https://docs.rs/bytemuck/latest/bytemuck
+[`parlance`]: https://docs.rs/parlance/latest/parlance/
 [`DictionaryProvider`]: https://docs.rs/parley/latest/parley/trait.DictionaryProvider.html
 <!-- cargo-rdme start -->
 
@@ -149,6 +149,7 @@ If you encounter a compilation issue due to a dependency and don't want to upgra
 # Use the problematic dependency's name and version
 cargo update -p package_name --precise 0.1.1
 ```
+
 </details>
 
 ## Community

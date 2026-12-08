@@ -338,7 +338,6 @@ impl<'a> ShapedSlice<'a> {
         let cluster_idx = self.clusters.end.max(self.clusters.start + 1) - 1;
         Graphemes {
             slice: *self,
-            // char_range,
             char_idx: char_range.end,
             cluster_idx,
             partial_advance: self.partial_advance_at(cluster_idx),
@@ -497,6 +496,9 @@ impl<'a> Iterator for Atoms<'a> {
 ///
 /// This is the smallest span of text where both edges are a [`ShapedCluster`] boundary and either a
 /// [`Grapheme`] boundary or the edge of the [`ShapedSlice`] this atom was walked from.
+///
+/// If you only need to know where atom boundaries are, it may be more efficient to walk
+/// [`ShapedCluster`]s and check [`ShapedCluster::is_grapheme_start`].
 ///
 /// An atom cannot be broken without reshaping. Check [`Self::is_safe_to_break_before`] to see if
 /// you can break the text before this atom without requiring reshaping.
@@ -963,7 +965,7 @@ mod tests {
     use crate::{
         Analysis, AnalysisOptions, Analyzer, FontInstance, FontInstanceRef, FontSelector,
         ShapeOptions, ShapedText, Shaper,
-        itemize::{Item, Segment},
+        itemize::{Segment, TextRange},
         shape::CharCluster,
     };
 
@@ -971,16 +973,32 @@ mod tests {
         include_bytes!("../../../parley_dev/assets/fonts/roboto_fonts/Roboto-Regular.ttf");
 
     /// A [`FontSelector`] shaping everything with a single font.
-    struct SingleFont(FontInstance);
+    struct SingleFont {
+        font: FontInstance,
+    }
 
     impl FontSelector for SingleFont {
         fn select_font(
             &mut self,
             _segment: &Segment,
-            _options: &ShapeOptions<'_>,
             _cluster: &mut CharCluster,
         ) -> Option<FontInstanceRef<'_>> {
-            Some(self.0.as_ref())
+            Some(self.font.as_ref())
+        }
+
+        fn shape_options(
+            &mut self,
+            _segment: &Segment,
+            _run: TextRange,
+            _font: FontInstanceRef<'_>,
+        ) -> ShapeOptions<'_> {
+            ShapeOptions {
+                font_size: 32.0,
+                point_size: 32.0,
+                language: None,
+                features: &[],
+                variations: &[],
+            }
         }
     }
 
@@ -1012,23 +1030,13 @@ mod tests {
         let mut shaper = Shaper::default();
         let mut shaped = ShapedText::new();
 
-        let char_style_indices = vec![0; text.chars().count()];
-        let items = [Item {
-            char_end: text.chars().count().try_into().unwrap(),
-            options: ShapeOptions {
-                font_size: 32.0,
-                point_size: 32.0,
-                language: None,
-                features: &[],
-                variations: &[],
-            },
-        }];
+        let char_count = text.chars().count();
+        let char_style_indices = vec![0; char_count];
         shaper.shape_text(
             text,
             &analysis,
             &char_style_indices,
-            items,
-            SingleFont(font),
+            SingleFont { font },
             false,
             &mut shaped,
         );

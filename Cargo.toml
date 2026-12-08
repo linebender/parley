@@ -24,7 +24,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.13.0"
+version = "0.14.0"
 edition = "2024"
 # Keep in sync with RUST_MIN_VER in .github/workflows/ci.yml, with the relevant README.md files
 # and with the MSRV in the `Unreleased` section of CHANGELOG.md.
@@ -34,13 +34,13 @@ repository = "https://github.com/linebender/parley"
 
 [workspace.dependencies]
 # Local crates
-parlance = { version = "0.1.1", default-features = false, path = "parlance" }
-fontique = { version = "0.13.0", default-features = false, path = "fontique" }
-parley = { version = "0.13.0", default-features = false, path = "parley" }
-parley_data = { version = "0.13.0", path = "parley_data", default-features = false }
+parlance = { version = "0.1.2", default-features = false, path = "parlance" }
+fontique = { version = "0.14.0", default-features = false, path = "fontique" }
+parley = { version = "0.14.0", default-features = false, path = "parley" }
+parley_data = { version = "0.14.0", path = "parley_data", default-features = false }
 parley_dev = { default-features = false, path = "parley_dev" }
-parley_engine = { version = "0.13.0", default-features = false, path = "parley_engine" }
-parley_emoji = { version = "0.13.0", default-features = false, path = "parley_emoji" }
+parley_engine = { version = "0.14.0", default-features = false, path = "parley_engine" }
+parley_emoji = { version = "0.14.0", default-features = false, path = "parley_emoji" }
 parley_linebreaking_cases = { path = "parley_tests/linebreaking_cases" }
 
 # External dependencies
@@ -50,14 +50,14 @@ hashbrown = { version = "0.17.1", default-features = false, features = [
     "default-hasher",
     "raw-entry",
 ] }
-icu_collections = { version = "2.3.0", default-features = false }
-icu_locale_core = { version = "2.3.0", default-features = false }
-icu_normalizer = { version = "2.3.0", default-features = false }
-icu_properties = { version = "2.3.0", default-features = false }
-icu_provider = { version = "2.3.0", default-features = false }
-icu_provider_blob = { version = "2.3.0", default-features = false }
+icu_collections = { version = "2.4.0", default-features = false }
+icu_locale_core = { version = "2.4.0", default-features = false }
+icu_normalizer = { version = "2.4.0", default-features = false }
+icu_properties = { version = "2.4.0", default-features = false }
+icu_provider = { version = "2.4.0", default-features = false }
+icu_provider_blob = { version = "2.4.0", default-features = false }
 # Check CachingDictionary and DictionaryProvider when upgrading.
-icu_segmenter = { version = "~2.3.0", default-features = false }
+icu_segmenter = { version = "~2.4.0", default-features = false }
 linebender_resource_handle = { version = "0.1.1", default-features = false }
 packtab = { version = "1.9.0" }
 rand = { version = "0.10.3", default-features = false, features = ["std", "std_rng"] }

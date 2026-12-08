@@ -10,6 +10,7 @@ use crate::style::Brush;
 
 use core::ops::Range;
 use fontique::Synthesis;
+use parlance::BidiLevel;
 use parley_engine::{
     Atom, Atoms, FontMetrics, Glyph, Graphemes, NormalizedCoord, ShapedClusterGlyphs, ShapedRun,
     ShapedSlice,
@@ -129,12 +130,23 @@ impl<'a, B: Brush> Run<'a, B> {
         ))
     }
 
+    /// If true, this run's content is whitespace removed at the line end, as it had
+    /// a collapsing [`WhiteSpaceCollapse`](crate::WhiteSpaceCollapse::Collapse)
+    ///
+    /// It has no content, and its text can't be individually selected.
+    pub fn is_removed(&self) -> bool {
+        self.line_data.is_some_and(|item| item.removed)
+    }
+
     /// Returns the advance for the run.
     ///
     /// This includes the additional advances inserted for word spacing, letter spacing, and, if the
     /// layout has been [aligned](Layout::set_alignment) with [`Justify`](crate::Alignment::Justify), the
     /// justification.
     pub fn advance(&self) -> f32 {
+        if self.is_removed() {
+            return 0.;
+        }
         let slice = self.line_slice();
         match self.gaps() {
             Some(gaps) => gaps
@@ -158,9 +170,19 @@ impl<'a, B: Brush> Run<'a, B> {
             .into()
     }
 
+    /// The run's bidi level.
+    ///
+    /// Note that due to [UAX #9 rule L1], this can differ from the level the run was shaped at.
+    ///
+    /// [UAX #9 rule L1]: https://www.unicode.org/reports/tr9/#L1
+    pub(crate) fn bidi_level(&self) -> BidiLevel {
+        self.line_data
+            .map_or(self.shaped.bidi_level, |data| data.bidi_level)
+    }
+
     /// Returns `true` if the run has right-to-left directionality.
     pub fn is_rtl(&self) -> bool {
-        self.shaped.bidi_level.is_rtl()
+        self.bidi_level().is_rtl()
     }
 
     /// Returns the number of clusters in the run.

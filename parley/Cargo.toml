@@ -47,11 +47,10 @@ peniko = { workspace = true }
 
 bytemuck = { workspace = true }
 icu_properties = { workspace = true, features = ["compiled_data"] }
-icu_segmenter = { workspace = true, features = ["compiled_data"] }
 
 # We special-case android targets because oxipng doesn't build in Android CI.
 [target.'cfg(not(target_os = "android"))'.dev-dependencies]
-oxipng = { version = "9.1.5", default-features = false, features = ["freestanding"] }
+oxipng = { version = "10.2.1", default-features = false, features = ["freestanding"] }
 
 [lints]
 workspace = true

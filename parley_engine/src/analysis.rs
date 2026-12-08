@@ -9,7 +9,7 @@
 use alloc::vec::Vec;
 use core::ops::Range;
 use icu_provider::DataProvider;
-use icu_segmenter::provider::{SegmenterDictionaryAutoV1, SegmenterDictionaryExtendedV1};
+use icu_segmenter::provider::{SegmenterDictionaryAutoV2, SegmenterDictionaryExtendedV2};
 
 use icu_locale_core::{LanguageIdentifier, langid};
 use icu_properties::props::{BidiMirroringGlyph, GeneralCategory, GraphemeClusterBreak, Script};
@@ -115,8 +115,8 @@ impl Analysis {
 /// dependency specification must be compatible with Parley's:
 ///
 /// ```toml
-/// icu_segmenter = "~2.3.0"
-/// icu_provider = "2.3.0"
+/// icu_segmenter = "~2.4.0"
+/// icu_provider = "2.4.0"
 /// ```
 ///
 /// Additionally, you should avoid the use of [`DeserializingBufferProvider`](https://docs.rs/icu_provider/latest/icu_provider/buf/struct.DeserializingBufferProvider.html),
@@ -131,17 +131,17 @@ impl Analysis {
 ///
 /// # Note on LSTMs
 ///
-/// `icu_segmenter` also supports using [LSTM models](https://docs.rs/icu_segmenter/2.3.0/icu_segmenter/struct.LineSegmenter.html#method.new_lstm)
+/// `icu_segmenter` also supports using [LSTM models](https://docs.rs/icu_segmenter/2.4.0/icu_segmenter/struct.LineSegmenter.html#method.new_lstm)
 /// for determining these boundaries. Parley doesn't currently support using these, but might in a future release.
 /// If we do, your use of this trait may need to change; this would be in a breaking release of Parley. This is another
 /// reason we recommend using `complex-scripts` instead, if your use case allows it.
 pub trait DictionaryProvider:
-    DataProvider<SegmenterDictionaryAutoV1> + DataProvider<SegmenterDictionaryExtendedV1>
+    DataProvider<SegmenterDictionaryAutoV2> + DataProvider<SegmenterDictionaryExtendedV2>
 {
 }
 
 impl<P: ?Sized> DictionaryProvider for P where
-    P: DataProvider<SegmenterDictionaryAutoV1> + DataProvider<SegmenterDictionaryExtendedV1>
+    P: DataProvider<SegmenterDictionaryAutoV2> + DataProvider<SegmenterDictionaryExtendedV2>
 {
 }
 
@@ -341,6 +341,7 @@ impl CharInfo {
     const EMOJI_MODIFIER_BASE_SHIFT: u16 = 12;
     const INLINE_OBJECT_SHIFT: u16 = 13;
     const DEFAULT_IGNORABLE_SHIFT: u16 = 14;
+    const BIDI_RESET_AT_LINE_END_SHIFT: u16 = 15;
 
     const VARIATION_SELECTOR_MASK: u16 = 1 << Self::VARIATION_SELECTOR_SHIFT;
     const REGION_INDICATOR_MASK: u16 = 1 << Self::REGION_INDICATOR_SHIFT;
@@ -357,6 +358,7 @@ impl CharInfo {
     const EMOJI_MODIFIER_BASE_MASK: u16 = 1 << Self::EMOJI_MODIFIER_BASE_SHIFT;
     const INLINE_OBJECT_MASK: u16 = 1 << Self::INLINE_OBJECT_SHIFT;
     const DEFAULT_IGNORABLE_MASK: u16 = 1 << Self::DEFAULT_IGNORABLE_SHIFT;
+    const BIDI_RESET_AT_LINE_END_MASK: u16 = 1 << Self::BIDI_RESET_AT_LINE_END_SHIFT;
 
     fn new(
         script: Script,
@@ -374,6 +376,7 @@ impl CharInfo {
         is_emoji_modifier: bool,
         is_emoji_modifier_base: bool,
         is_default_ignorable: bool,
+        is_bidi_reset_at_line_end: bool,
     ) -> Self {
         Self {
             script,
@@ -390,7 +393,8 @@ impl CharInfo {
                 | (is_emoji_presentation as u16) << Self::EMOJI_PRESENTATION_SHIFT
                 | (is_emoji_modifier as u16) << Self::EMOJI_MODIFIER_SHIFT
                 | (is_emoji_modifier_base as u16) << Self::EMOJI_MODIFIER_BASE_SHIFT
-                | (is_default_ignorable as u16) << Self::DEFAULT_IGNORABLE_SHIFT,
+                | (is_default_ignorable as u16) << Self::DEFAULT_IGNORABLE_SHIFT
+                | (is_bidi_reset_at_line_end as u16) << Self::BIDI_RESET_AT_LINE_END_SHIFT,
         }
     }
 
@@ -466,6 +470,20 @@ impl CharInfo {
     #[inline(always)]
     pub fn is_default_ignorable(self) -> bool {
         self.flags & Self::DEFAULT_IGNORABLE_MASK != 0
+    }
+
+    /// Whether according to [UAX #9 rule L1][l1], this character's bidi level should be reset to
+    /// the paragraph's bidi level when it's part of whitespace that ends the line.
+    ///
+    /// This is based on the character's bidi class, and while these characters are mostly
+    /// [`Whitespace`](`crate::shape::Whitespace`), the two sets are not identical. For example, a
+    /// no-break space should not be reset, and isolate formatting characters are reset though
+    /// they're not whitespace.
+    ///
+    /// [l1]: https://www.unicode.org/reports/tr9/#L1
+    #[inline(always)]
+    pub fn is_bidi_reset_at_line_end(self) -> bool {
+        self.flags & Self::BIDI_RESET_AT_LINE_END_MASK != 0
     }
 
     /// Whether this character contributes glyphs to shaping (`false` for control characters and
@@ -869,6 +887,7 @@ pub(crate) fn analyze_text(
             properties.is_emoji_modifier(),
             properties.is_emoji_modifier_base(),
             properties.is_default_ignorable(),
+            bidi::is_reset_at_line_end(bidi_class),
         ));
     }
 

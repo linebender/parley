@@ -6,7 +6,7 @@
 use core::range::Range;
 
 use alloc::vec::Vec;
-use parlance::{BidiLevel, FontFeature, Language, NormalizedCoord, Script};
+use parlance::{BidiLevel, Language, NormalizedCoord, Script};
 
 use crate::{
     CharInfo, FontInstance, Glyph,
@@ -125,7 +125,7 @@ pub struct ShapedText {
     glyphs: Vec<Glyph>,
     fonts: Vec<FontInstance>,
     normalized_coords: Vec<NormalizedCoord>,
-    features: Vec<FontFeature>,
+    features: Vec<harfrust::Feature>,
     /// See [`Self::has_safe_to_concat_flags`].
     pub(crate) has_safe_to_concat_flags: bool,
 }
@@ -270,7 +270,7 @@ impl ShapedText {
     ///
     /// [`ShapedRun::features_range`] splits this into per-run slices.
     #[inline(always)]
-    pub fn features(&self) -> &[FontFeature] {
+    pub(crate) fn features(&self) -> &[harfrust::Feature] {
         &self.features
     }
 
@@ -286,6 +286,7 @@ impl ShapedText {
         font: &FontInstance,
         glyph_buffer: &harfrust::Buffer,
         font_instance: &harfrust::Font,
+        features: &[harfrust::Feature],
     ) {
         debug_assert_eq!(
             range.char_range.end - range.char_range.start,
@@ -306,7 +307,7 @@ impl ShapedText {
 
         let features_range = {
             let start = self.features.len();
-            self.features.extend_from_slice(options.features);
+            self.features.extend_from_slice(features);
             Range::from(start..self.features.len())
         };
 
@@ -340,7 +341,8 @@ impl ShapedText {
                     info.is_soft_wrap_opportunity(),
                     info.is_default_ignorable(),
                 )
-                .with_inline_object(info.is_inline_object()),
+                .with_inline_object(info.is_inline_object())
+                .with_bidi_reset_at_line_end(info.is_bidi_reset_at_line_end()),
                 grapheme_start: info.is_grapheme_start(),
             });
         }
@@ -397,8 +399,6 @@ pub struct ShapedRun {
     pub glyphs_range: Range<usize>,
     /// The normalized variation coords of this run, as a range into [`ShapedText::normalized_coords`].
     pub normalized_coords_range: Range<usize>,
-    /// The font features this run was shaped with, as a range into [`ShapedText::features`].
-    pub features_range: Range<usize>,
     /// The bidi level of the run.
     pub bidi_level: BidiLevel,
     /// The script this run was shaped with.
@@ -407,6 +407,8 @@ pub struct ShapedRun {
     pub language: Option<Language>,
     /// The font metrics of this run.
     pub font_metrics: FontMetrics,
+    /// The font features this run was shaped with, as a range into [`ShapedText::features`].
+    pub(crate) features_range: Range<usize>,
 }
 
 /// Append the clusters and glyphs of `glyph_buffer`.
@@ -646,8 +648,8 @@ pub(crate) mod tests {
 
     use crate::{
         Analysis, AnalysisOptions, Analyzer, FontInstance, FontInstanceRef, FontSelector,
-        ShapeOptions, Shaper,
-        itemize::{Item, Segment},
+        RangedFeature, ShapeOptions, Shaper,
+        itemize::{Segment, TextRange},
         shape::CharCluster,
     };
 
@@ -661,39 +663,68 @@ pub(crate) mod tests {
         "../../../parley_dev/assets/fonts/noto_color_emoji/NotoColorEmoji-Subset.ttf"
     );
 
-    /// A [`FontSelector`] shaping everything with a single font.
+    pub(crate) trait SelectFont {
+        fn select_font(&mut self, cluster: &mut CharCluster) -> FontInstanceRef<'_>;
+    }
+
+    /// Shapes everything with a single font.
     pub(crate) struct SingleFont(pub(crate) FontInstance);
 
-    impl FontSelector for SingleFont {
-        fn select_font(
-            &mut self,
-            _item: &Segment,
-            _options: &ShapeOptions<'_>,
-            _cluster: &mut CharCluster,
-        ) -> Option<FontInstanceRef<'_>> {
-            Some(self.0.as_ref())
+    impl SelectFont for SingleFont {
+        fn select_font(&mut self, _cluster: &mut CharCluster) -> FontInstanceRef<'_> {
+            self.0.as_ref()
         }
     }
 
-    /// A [`FontSelector`] shaping clusters starting with a particular character with one font, and
-    /// all other clusters with another, to split the text into runs at that character.
+    /// Shapes clusters starting with a particular character with one font, and all other clusters
+    /// with another, to split the text into runs at that character.
     pub(crate) struct FontForChar {
         pub(crate) ch: char,
         pub(crate) font: FontInstance,
         pub(crate) other_font: FontInstance,
     }
 
-    impl FontSelector for FontForChar {
+    impl SelectFont for FontForChar {
+        fn select_font(&mut self, cluster: &mut CharCluster) -> FontInstanceRef<'_> {
+            if cluster.chars()[0].ch == self.ch {
+                self.font.as_ref()
+            } else {
+                self.other_font.as_ref()
+            }
+        }
+    }
+
+    struct TestSelector<'a, F> {
+        item_ends: vec::IntoIter<u32>,
+        fonts: F,
+        run_features: core::slice::Iter<'a, &'a [RangedFeature]>,
+    }
+
+    impl<F: SelectFont> FontSelector for TestSelector<'_, F> {
+        fn next_shaping_boundary(&mut self) -> Option<u32> {
+            self.item_ends.next()
+        }
+
         fn select_font(
             &mut self,
             _segment: &Segment,
-            _options: &ShapeOptions<'_>,
             cluster: &mut CharCluster,
         ) -> Option<FontInstanceRef<'_>> {
-            if cluster.chars()[0].ch == self.ch {
-                Some(self.font.as_ref())
-            } else {
-                Some(self.other_font.as_ref())
+            Some(self.fonts.select_font(cluster))
+        }
+
+        fn shape_options(
+            &mut self,
+            _segment: &Segment,
+            _run: TextRange,
+            _font: FontInstanceRef<'_>,
+        ) -> ShapeOptions<'_> {
+            ShapeOptions {
+                font_size: 32.0,
+                point_size: 32.0,
+                language: None,
+                features: self.run_features.next().copied().unwrap_or_default(),
+                variations: &[],
             }
         }
     }
@@ -724,36 +755,40 @@ pub(crate) mod tests {
         shape_with_font_selector(text, SingleFont(font_instance(font_data)), false)
     }
 
-    pub(crate) fn shape_with_font_selector(
+    pub(crate) fn shape_runs_with_features(
         text: &str,
-        select_font: impl FontSelector,
+        fonts: impl SelectFont,
+        item_ends: Vec<u32>,
+        run_features: &[&[RangedFeature]],
         produce_safe_to_concat_flags: bool,
     ) -> ShapedText {
         let analysis = analyze(text);
         let mut shaper = Shaper::default();
         let mut shaped = ShapedText::new();
 
-        let char_style_indices = vec![0; text.chars().count()];
-        let items = [Item {
-            char_end: text.chars().count().try_into().unwrap(),
-            options: ShapeOptions {
-                font_size: 32.0,
-                point_size: 32.0,
-                language: None,
-                features: &[],
-                variations: &[],
-            },
-        }];
+        let char_count = text.chars().count();
+        let char_style_indices = vec![0; char_count];
         shaper.shape_text(
             text,
             &analysis,
             &char_style_indices,
-            items,
-            select_font,
+            TestSelector {
+                item_ends: item_ends.into_iter(),
+                fonts,
+                run_features: run_features.iter(),
+            },
             produce_safe_to_concat_flags,
             &mut shaped,
         );
         shaped
+    }
+
+    pub(crate) fn shape_with_font_selector(
+        text: &str,
+        fonts: impl SelectFont,
+        produce_safe_to_concat_flags: bool,
+    ) -> ShapedText {
+        shape_runs_with_features(text, fonts, vec![], &[], produce_safe_to_concat_flags)
     }
 
     /// A run can shape into no glyphs at all: `HarfRust` normally shapes `default-ignorable`
@@ -915,34 +950,15 @@ pub(crate) mod tests {
         let mut shaped = ShapedText::new();
 
         // ...split over two items.
-        let items = [
-            Item {
-                char_end: 1,
-                options: ShapeOptions {
-                    font_size: 32.0,
-                    point_size: 32.0,
-                    language: None,
-                    features: &[],
-                    variations: &[],
-                },
-            },
-            Item {
-                char_end: text.chars().count().try_into().unwrap(),
-                options: ShapeOptions {
-                    font_size: 32.0,
-                    point_size: 32.0,
-                    language: None,
-                    features: &[],
-                    variations: &[],
-                },
-            },
-        ];
         shaper.shape_text(
             text,
             &analysis,
             &char_style_indices,
-            items,
-            SingleFont(font),
+            TestSelector {
+                item_ends: vec![1, 2].into_iter(),
+                fonts: SingleFont(font),
+                run_features: [].iter(),
+            },
             false,
             &mut shaped,
         );

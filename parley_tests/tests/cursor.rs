@@ -12,7 +12,10 @@ use crate::{
     test_name,
     util::{ColorBrush, CursorTest, TestEnv, env::create_font_context},
 };
-use parley::{Affinity, BaseDirection, Cluster, ClusterPath, Cursor, LayoutContext, Selection};
+use parley::{
+    Affinity, BaseDirection, Cluster, ClusterPath, Cursor, LayoutContext, Selection, StyleProperty,
+    WhiteSpaceCollapse,
+};
 
 #[test]
 fn cursor_previous_visual() {
@@ -202,4 +205,28 @@ fn primary_caret_position() {
         layout.primary_caret(6).unwrap().1,
         space.visual_offset().unwrap()
     );
+}
+
+#[test]
+fn cursor_skips_removed_space_at_soft_wrap() {
+    let mut env = TestEnv::new(test_name!(), None);
+    let text = "one  two";
+    let mut builder = env.ranged_builder(text);
+    builder.push_default(StyleProperty::WhiteSpaceCollapse(
+        WhiteSpaceCollapse::Collapse,
+    ));
+    let mut layout = builder.build(text);
+    layout.break_all_lines(Some(layout.calculate_content_widths().min));
+
+    let test = CursorTest::from_layout(text, layout);
+    let after_one = test.cursor_after("one");
+    let before_two = after_one.next_visual(test.layout());
+    test.assert_cursor_is_before("two", before_two);
+
+    let line_end = before_two.previous_visual(test.layout());
+    assert_eq!(
+        line_end.geometry(test.layout(), 1.),
+        after_one.geometry(test.layout(), 1.)
+    );
+    test.assert_cursor_is_before("e", line_end.previous_visual(test.layout()));
 }

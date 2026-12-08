@@ -6,8 +6,8 @@
 use crate::util::TestEnv;
 use crate::{test_name, util::ColorBrush};
 use parley::{
-    ContentWidths, FloatedBox, IndentOptions, InlineBox, Layout, LineBreak, StyleProperty,
-    TextWrapMode, VerticalAlign, WhiteSpaceCollapse,
+    BaseDirection, ContentWidths, FloatedBox, IndentOptions, InlineBox, Layout, LineBreak,
+    StyleProperty, TextWrapMode, VerticalAlign, WhiteSpaceCollapse,
 };
 
 /// Checks that calculated content widths agree with actual line breaking.
@@ -100,16 +100,21 @@ fn content_widths_partially_hanging_atom() {
             word_width
         );
 
-        let mut builder = env.ranged_builder(text);
-        builder.push_default(StyleProperty::LetterSpacing(2.));
-        builder.push_default(StyleProperty::WordSpacing(3.));
-        let mut layout = builder.build(text);
-        assert_content_widths_match_layout(&mut layout);
-        assert_eq!(
-            layout.len(),
-            3,
-            "one word per line at the min content width"
-        );
+        // If the paragraph has the other direction, the space is split off the grapheme to hang
+        // at the line's end edge (UAX #9 rule L1).
+        for direction in [BaseDirection::Ltr, BaseDirection::Rtl] {
+            let mut builder = env.ranged_builder(text);
+            builder.set_base_direction(direction);
+            builder.push_default(StyleProperty::LetterSpacing(2.));
+            builder.push_default(StyleProperty::WordSpacing(3.));
+            let mut layout = builder.build(text);
+            assert_content_widths_match_layout(&mut layout);
+            assert_eq!(
+                layout.len(),
+                3,
+                "one word per line at the min content width"
+            );
+        }
     }
 }
 

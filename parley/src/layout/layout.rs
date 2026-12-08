@@ -106,7 +106,7 @@ impl<B: Brush> Layout<B> {
         self.data.width
     }
 
-    /// Returns the computed width of the layout including the width of trailing whitespace.
+    /// Returns the computed width of the layout including the width of hanging whitespace.
     pub fn full_width(&self) -> f32 {
         self.data.full_width
     }
@@ -219,7 +219,7 @@ impl<B: Brush> Layout<B> {
         let before = byte_index.checked_sub(1).and_then(cluster_at);
         let after = cluster_at(byte_index);
         let [before_level, after_level] = [before, after]
-            .map(|cluster| cluster.map_or(self.data.base_level, |c| c.run.shaped.bidi_level));
+            .map(|cluster| cluster.map_or(self.data.base_level, |c| c.run.bidi_level()));
 
         // A bidi-neutral would take the lower of its neighbors' bidi levels, so it sits against
         // that neighbor.

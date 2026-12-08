@@ -25,7 +25,12 @@ See https://linebender.org/blog/doc-include/ for related discussion. -->
 [`Analysis`]: https://docs.rs/parley_engine/latest/parley_engine/struct.Analysis.html
 [`Shaper`]: https://docs.rs/parley_engine/latest/parley_engine/struct.Shaper.html
 [`ShapedText`]: https://docs.rs/parley_engine/latest/parley_engine/struct.ShapedText.html
+[`ShapedSlice`]: https://docs.rs/parley_engine/latest/parley_engine/struct.ShapedSlice.html
 [`Atom`]: https://docs.rs/parley_engine/latest/parley_engine/struct.Atom.html
+[`Grapheme`]: https://docs.rs/parley_engine/latest/parley_engine/struct.Grapheme.html
+[crate::shape::Reshaper]: https://docs.rs/parley_engine/latest/parley_engine/shape/struct.Reshaper.html
+[crate::shape::Edit]: https://docs.rs/parley_engine/latest/parley_engine/shape/struct.Edit.html
+[crate::shape::ReshapedText]: https://docs.rs/parley_engine/latest/parley_engine/shape/struct.ReshapedText.html
 [crate::shape::ShapedCluster]: https://docs.rs/parley_engine/latest/parley_engine/shape/struct.ShapedCluster.html
 [`DictionaryProvider`]: https://docs.rs/parley_engine/latest/parley_engine/trait.DictionaryProvider.html
 [`parlance`]: https://docs.rs/parlance/latest/parlance/
@@ -36,17 +41,48 @@ Parley Engine provides low level APIs for shaping paragraphs of text.
 
 ### Usage
 
-Use [`Analyzer`], [`Analysis`], [`Shaper`] and [`ShapedText`] to shape a paragraph of text into
-glyphs. Correct reshaping of lines is in progress; in the meantime you can break text at
-[`Atom`] or [`ShapedCluster`][crate::shape::ShapedCluster] boundaries.
+Use [`Analyzer`] and [`Shaper`] to shape a paragraph of text into glyphs. When breaking that
+text into lines, use [`Reshaper`][crate::shape::Reshaper] to reshape the edges of the lines.
 
-Text analysis is performed before shaping, and the same source string must be passed to each
-stage.
+When reshaping, you can apply [`Edit`][crate::shape::Edit]s to insert or substitute text at a
+break, for example to hyphenate the Dutch word "skiën" as "ski-en".
+
+Both [`ShapedText`] and [`ReshapedText`][crate::shape::ReshapedText] give out [`ShapedSlice`]s.
+You can walk slices by [`Grapheme`] for caret movement, selection, and hit-testing; or walk
+[`Atom`]s as the smallest typesetting spans that don't split graphemes or
+[shaped clusters][crate::shape::ShapedCluster], such as ligatures.
 
 Higher-level users may prefer using [`parley`][parley], which uses this crate and implements
 layout and styling.
 
 ```rust
+struct Selector;
+
+impl FontSelector for Selector {
+    fn select_font(
+        &mut self,
+        _segment: &Segment,
+        cluster: &mut CharCluster,
+    ) -> Option<FontInstanceRef<'_>> {
+        select_font_for(cluster)
+    }
+
+    fn shape_options(
+        &mut self,
+        _segment: &Segment,
+        _run: TextRange,
+        _font: FontInstanceRef<'_>,
+    ) -> ShapeOptions<'_> {
+        ShapeOptions {
+            font_size: 16.0,
+            point_size: 16.0,
+            language: None,
+            features: &[],
+            variations: &[],
+        }
+    }
+}
+
 let mut analysis = Analysis::default();
 let mut analyzer = Analyzer::default();
 let mut shaped_text = ShapedText::default();
@@ -61,19 +97,9 @@ shaper.shape_text(
     text,
     &analysis,
     &char_style_indices,
-    [Item {
-        char_end: char_count.try_into().unwrap(),
-        options: ShapeOptions {
-            font_size: 16.0,
-            point_size: 16.0,
-            language: None,
-            features: &[],
-            variations: &[],
-        },
-     }],
-     select_font, // Selects fonts covering each cluster.
-     false, // Don't produce safe-to-concat flags.
-     &mut shaped_text,
+    Selector,
+    false, // Don't produce safe-to-concat flags.
+    &mut shaped_text,
 );
 
 for (run_idx, run) in shaped_text.runs().iter().enumerate() {
