@@ -9,7 +9,7 @@ use core::iter::{Copied, Enumerate, Peekable};
 use core::slice;
 use core::str::CharIndices;
 use parley_engine::shape::{CharCluster, Coverage};
-use parley_engine::{Analysis, FontInstance, FontInstanceRef, ShapeOptions, Shaper};
+use parley_engine::{Analysis, FontInstance, FontInstanceRef, RangedFeature, ShapeOptions, Shaper};
 
 use super::layout::Layout;
 use super::resolve::{ResolveContext, ResolvedStyle};
@@ -54,7 +54,7 @@ pub(crate) fn shape_text<'a, B: Brush>(
     scx: &mut Shaper,
     text: &str,
     layout: &mut Layout<B>,
-    features_scratch: &mut Vec<FontFeature>,
+    features_scratch: &mut Vec<RangedFeature>,
 ) {
     let scale = layout.data.scale;
 
@@ -127,7 +127,7 @@ struct FontSelector<'a, 'b, B: Brush> {
     chars: Peekable<Enumerate<CharIndices<'b>>>,
     floated_boxes: Peekable<slice::Iter<'b, FloatedBox>>,
     shaping_splits: Peekable<Copied<slice::Iter<'b, usize>>>,
-    features_scratch: &'b mut Vec<FontFeature>,
+    features_scratch: &'b mut Vec<RangedFeature>,
     scale: f32,
     /// Style index for the current item's shaping options.
     item_style_index: u16,
@@ -155,7 +155,7 @@ impl<'a, 'b, B: Brush> FontSelector<'a, 'b, B> {
         char_style_indices: &'b [u16],
         floated_boxes: &'b [FloatedBox],
         shaping_splits: &'b [usize],
-        features_scratch: &'b mut Vec<FontFeature>,
+        features_scratch: &'b mut Vec<RangedFeature>,
         scale: f32,
     ) -> Self {
         let attrs = fontique::Attributes::default();
@@ -243,22 +243,28 @@ impl<B: Brush> parley_engine::FontSelector for FontSelector<'_, '_, B> {
     fn shape_options(
         &mut self,
         segment: &parley_engine::itemize::Segment,
-        _run: parley_engine::itemize::TextRange,
+        run: parley_engine::itemize::TextRange,
         _font: FontInstanceRef<'_>,
     ) -> ShapeOptions<'_> {
         let item_style = &self.styles[usize::from(self.item_style_index)];
         let style_features = self.rcx.features(item_style.font_features).unwrap_or(&[]);
+
+        let whole_run = (0..(run.char_range.end - run.char_range.start) as u32).into();
+        self.features_scratch.clear();
         // Merge font features with letter-spacing ligature suppression.
-        let features = if !nearly_zero(item_style.letter_spacing) && !segment.script.is_cursive() {
-            self.features_scratch.clear();
+        if !nearly_zero(item_style.letter_spacing) && !segment.script.is_cursive() {
             // Later values override earlier values.
             self.features_scratch
-                .extend_from_slice(&OPTIONAL_LIGATURES_OFF);
-            self.features_scratch.extend_from_slice(style_features);
-            self.features_scratch.as_slice()
-        } else {
-            style_features
-        };
+                .extend(OPTIONAL_LIGATURES_OFF.iter().map(|&feature| RangedFeature {
+                    feature,
+                    range: whole_run,
+                }));
+        }
+        self.features_scratch
+            .extend(style_features.iter().map(|&feature| RangedFeature {
+                feature,
+                range: whole_run,
+            }));
 
         ShapeOptions {
             language: item_style.locale,
@@ -266,7 +272,7 @@ impl<B: Brush> parley_engine::FontSelector for FontSelector<'_, '_, B> {
             // TODO: Keep the logical font size in `ResolvedStyle` instead of
             // dividing the scale back out.
             point_size: item_style.font_size / self.scale,
-            features,
+            features: self.features_scratch.as_slice(),
             variations: self
                 .rcx
                 .variations(item_style.font_variations)

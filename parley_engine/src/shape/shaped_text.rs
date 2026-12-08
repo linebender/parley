@@ -6,7 +6,7 @@
 use core::range::Range;
 
 use alloc::vec::Vec;
-use parlance::{BidiLevel, FontFeature, Language, NormalizedCoord, Script};
+use parlance::{BidiLevel, Language, NormalizedCoord, Script};
 
 use crate::{
     CharInfo, FontInstance, Glyph,
@@ -125,7 +125,7 @@ pub struct ShapedText {
     glyphs: Vec<Glyph>,
     fonts: Vec<FontInstance>,
     normalized_coords: Vec<NormalizedCoord>,
-    features: Vec<FontFeature>,
+    features: Vec<harfrust::Feature>,
     /// See [`Self::has_safe_to_concat_flags`].
     pub(crate) has_safe_to_concat_flags: bool,
 }
@@ -270,7 +270,7 @@ impl ShapedText {
     ///
     /// [`ShapedRun::features_range`] splits this into per-run slices.
     #[inline(always)]
-    pub fn features(&self) -> &[FontFeature] {
+    pub(crate) fn features(&self) -> &[harfrust::Feature] {
         &self.features
     }
 
@@ -286,6 +286,7 @@ impl ShapedText {
         font: &FontInstance,
         glyph_buffer: &harfrust::Buffer,
         font_instance: &harfrust::Font,
+        features: &[harfrust::Feature],
     ) {
         debug_assert_eq!(
             range.char_range.end - range.char_range.start,
@@ -306,7 +307,7 @@ impl ShapedText {
 
         let features_range = {
             let start = self.features.len();
-            self.features.extend_from_slice(options.features);
+            self.features.extend_from_slice(features);
             Range::from(start..self.features.len())
         };
 
@@ -398,8 +399,6 @@ pub struct ShapedRun {
     pub glyphs_range: Range<usize>,
     /// The normalized variation coords of this run, as a range into [`ShapedText::normalized_coords`].
     pub normalized_coords_range: Range<usize>,
-    /// The font features this run was shaped with, as a range into [`ShapedText::features`].
-    pub features_range: Range<usize>,
     /// The bidi level of the run.
     pub bidi_level: BidiLevel,
     /// The script this run was shaped with.
@@ -408,6 +407,8 @@ pub struct ShapedRun {
     pub language: Option<Language>,
     /// The font metrics of this run.
     pub font_metrics: FontMetrics,
+    /// The font features this run was shaped with, as a range into [`ShapedText::features`].
+    pub(crate) features_range: Range<usize>,
 }
 
 /// Append the clusters and glyphs of `glyph_buffer`.
@@ -647,7 +648,7 @@ pub(crate) mod tests {
 
     use crate::{
         Analysis, AnalysisOptions, Analyzer, FontInstance, FontInstanceRef, FontSelector,
-        ShapeOptions, Shaper,
+        RangedFeature, ShapeOptions, Shaper,
         itemize::{Segment, TextRange},
         shape::CharCluster,
     };
@@ -693,12 +694,13 @@ pub(crate) mod tests {
         }
     }
 
-    struct TestSelector<F> {
+    struct TestSelector<'a, F> {
         item_ends: vec::IntoIter<u32>,
         fonts: F,
+        run_features: core::slice::Iter<'a, &'a [RangedFeature]>,
     }
 
-    impl<F: SelectFont> FontSelector for TestSelector<F> {
+    impl<F: SelectFont> FontSelector for TestSelector<'_, F> {
         fn next_shaping_boundary(&mut self) -> Option<u32> {
             self.item_ends.next()
         }
@@ -721,7 +723,7 @@ pub(crate) mod tests {
                 font_size: 32.0,
                 point_size: 32.0,
                 language: None,
-                features: &[],
+                features: self.run_features.next().copied().unwrap_or_default(),
                 variations: &[],
             }
         }
@@ -753,9 +755,11 @@ pub(crate) mod tests {
         shape_with_font_selector(text, SingleFont(font_instance(font_data)), false)
     }
 
-    pub(crate) fn shape_with_font_selector(
+    pub(crate) fn shape_runs_with_features(
         text: &str,
         fonts: impl SelectFont,
+        item_ends: Vec<u32>,
+        run_features: &[&[RangedFeature]],
         produce_safe_to_concat_flags: bool,
     ) -> ShapedText {
         let analysis = analyze(text);
@@ -769,13 +773,22 @@ pub(crate) mod tests {
             &analysis,
             &char_style_indices,
             TestSelector {
-                item_ends: vec![].into_iter(),
+                item_ends: item_ends.into_iter(),
                 fonts,
+                run_features: run_features.iter(),
             },
             produce_safe_to_concat_flags,
             &mut shaped,
         );
         shaped
+    }
+
+    pub(crate) fn shape_with_font_selector(
+        text: &str,
+        fonts: impl SelectFont,
+        produce_safe_to_concat_flags: bool,
+    ) -> ShapedText {
+        shape_runs_with_features(text, fonts, vec![], &[], produce_safe_to_concat_flags)
     }
 
     /// A run can shape into no glyphs at all: `HarfRust` normally shapes `default-ignorable`
@@ -944,6 +957,7 @@ pub(crate) mod tests {
             TestSelector {
                 item_ends: vec![1, 2].into_iter(),
                 fonts: SingleFont(font),
+                run_features: [].iter(),
             },
             false,
             &mut shaped,

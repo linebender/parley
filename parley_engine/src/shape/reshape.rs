@@ -17,7 +17,7 @@ use crate::{
     shape::{
         ShapedCluster, cache,
         shaped_text::push_glyph_buffer,
-        shaper::{features_to_harfrust, language_to_harfrust, script_to_harfrust},
+        shaper::{language_to_harfrust, script_to_harfrust},
     },
 };
 
@@ -1116,6 +1116,20 @@ impl Reshaper {
         self.buffer.set_pre_context(&text[..bytes.start]);
         self.buffer.set_post_context(&text[bytes.end..]);
 
+        let local_start = chars.start - run.characters_range.start;
+        let local_end = chars.end - run.characters_range.start;
+        self.features.clear();
+        self.features
+            .extend(
+                shaped.features()[run.features_range]
+                    .iter()
+                    .map(|&f| harfrust::Feature {
+                        start: f.start.clamp(local_start, local_end) - local_start,
+                        end: f.end.clamp(local_start, local_end) - local_start,
+                        ..f
+                    }),
+            );
+
         let font_unit_scale = self.shape_like_run(shaped, run);
         let (shaped_clusters_range, glyphs_range) = push_glyph_buffer(
             &mut reshaped.shaped_clusters,
@@ -1146,9 +1160,9 @@ impl Reshaper {
     }
 
     /// Shape `self.buffer` in-place with the font, normalized coordinates, direction, script,
-    /// language, features and font size, that `run` of `shaped` was shaped with.
+    /// language, and font size that `run` of `shaped` was shaped with.
     ///
-    /// The buffer's characters and pre/post context must already be set.
+    /// The buffer's characters and pre/post context must already be set, as must `self.features`.
     ///
     /// Returns the font unit scale.
     fn shape_like_run(&mut self, shaped: &ShapedText, run: &ShapedRun) -> f32 {
@@ -1176,7 +1190,6 @@ impl Reshaper {
         };
         let hb_script = script_to_harfrust(run.script);
         let language = language_to_harfrust(run.language.as_ref());
-        features_to_harfrust(&shaped.features()[run.features_range], &mut self.features);
         // Ensure that this logic is the same as in parley_engine/src/shape/shaper.rs
         let plan_key = harfrust::ShapePlanKey::new(&instance, Some(hb_script), direction)
             .language(language.as_ref())
@@ -1409,5 +1422,60 @@ mod tests {
             fast_misses > 0,
             "We expect some misses for the 'fast' reshaping, so that we're actually exercising `make_exact`"
         );
+    }
+
+    #[test]
+    fn reshaping_retains_font_features() {
+        use parlance::{FontFeature, Tag};
+
+        use crate::RangedFeature;
+
+        let text = "x xxxxx";
+        //                x|XXXxx
+        // Where `X` is small caps, the run boundary (is after the space).
+        let small_caps = RangedFeature {
+            feature: FontFeature::new(Tag::new(b"smcp"), 1),
+            range: (0..3).into(),
+        };
+        let shaped = shape_runs_with_features(
+            text,
+            SingleFont(font_instance(ROBOTO)),
+            alloc::vec![2],
+            &[&[], &[small_caps]],
+            false,
+        );
+        let first_glyph = |run: ShapedSlice<'_>| {
+            run.shaped_cluster_glyphs(run.shaped_clusters_range().start)
+                .next()
+                .unwrap()
+                .id
+        };
+        let normal = first_glyph(shaped.run_slice(0));
+        let small = first_glyph(shaped.run_slice(1));
+        assert_ne!(small, normal);
+
+        // Global 4..7 is 2..5 within the second run. Only its first x is small caps.
+        let mut out = ReshapedText::new();
+        let mut reshaper = Reshaper::default();
+        let run = reshaper.reshape(text, &shaped, 1, 4..7, None, None, &mut out);
+        let slice = out.run_slice(&shaped, run);
+        let ids: Vec<_> = slice
+            .shaped_clusters_range()
+            .flat_map(|i| slice.shaped_cluster_glyphs(i).map(|g| g.id))
+            .collect();
+        assert_eq!(ids, [small, normal, normal]);
+
+        // Past the small-caps span, the feature stays in the plan key but affects no glyphs.
+        let run = reshaper.reshape(text, &shaped, 1, 5..7, None, None, &mut out);
+        let original = shaped.features()[shaped.runs()[1].features_range][0];
+        assert_eq!(
+            reshaper.features.as_slice(),
+            &[harfrust::Feature {
+                start: 0,
+                end: 0,
+                ..original
+            }]
+        );
+        assert_eq!(first_glyph(out.run_slice(&shaped, run)), normal);
     }
 }

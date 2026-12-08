@@ -4,6 +4,7 @@
 //! Shaping of text.
 
 use alloc::vec::Vec;
+use core::range::Range;
 use harfrust::ShapeOptions as HarfShapeOptions;
 use linebender_resource_handle::{Blob, FontData};
 use parlance::{FontFeature, FontVariation, Language};
@@ -14,6 +15,36 @@ use crate::{
     lru_cache::{LruCache, LruStore},
     shape::{CharCluster, cache},
 };
+
+/// A [`FontFeature`] applied to a range of characters within a run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RangedFeature {
+    /// The OpenType font feature setting.
+    pub feature: FontFeature,
+    /// The range of character indices (unicode scalar values) within the font run
+    /// to which [`Self::feature`] applies.
+    ///
+    /// Must be non-empty and within the run (`start < end && end <= len`).
+    pub range: Range<u32>,
+}
+
+impl RangedFeature {
+    fn to_harfrust(self, run_len: u32) -> harfrust::Feature {
+        assert!(
+            self.range.start < self.range.end && self.range.end <= run_len,
+            "feature range {:?} is invalid for run of length {run_len}",
+            self.range,
+        );
+        // TODO: In theory, if any of these features span the entire run, we could convert them into a HarfRust feature
+        // with range GLOBAL_START..GLOBAL_END, which might be slightly more optimised.
+        harfrust::Feature {
+            tag: harfrust::Tag::new(&self.feature.tag.to_bytes()),
+            value: u32::from(self.feature.value),
+            start: self.range.start,
+            end: self.range.end,
+        }
+    }
+}
 
 /// Shaping options for one font run, returned by [`FontSelector::shape_options`].
 ///
@@ -34,9 +65,9 @@ pub struct ShapeOptions<'a> {
     pub language: Option<Language>,
     /// The font features to shape the run with.
     ///
-    /// If there are font features with duplicate [tags][`FontFeature::tag`], later values override
-    /// earlier values.
-    pub features: &'a [FontFeature],
+    /// If there are overlapping font features with duplicate [tags][`FontFeature::tag`], later
+    /// values override earlier values.
+    pub features: &'a [RangedFeature],
     /// The font variations to shape the run with.
     pub variations: &'a [FontVariation],
 }
@@ -320,7 +351,10 @@ fn shape_segment<S: FontSelector>(
     let mut shape_run = |select_font: &mut S, font: &FontInstance, range: TextRange| {
         let options = select_font.shape_options(segment, range, font.as_ref());
         let language = language_to_harfrust(options.language.as_ref());
-        features_to_harfrust(options.features, &mut scx.features);
+        let run_len = (range.char_range.end - range.char_range.start) as u32;
+        scx.features.clear();
+        scx.features
+            .extend(options.features.iter().map(|f| f.to_harfrust(run_len)));
         let face = cache::ShapeDataKey::new(font.font.data.id(), font.font.index);
         // Create harfrust font instance
         let base_font = scx.shape_data_cache.entry(face, || {
@@ -412,6 +446,7 @@ fn shape_segment<S: FontSelector>(
             font,
             buffer,
             instance,
+            &scx.features,
         );
     };
 
@@ -502,17 +537,6 @@ pub(crate) fn language_to_harfrust(language: Option<&Language>) -> Option<harfru
     language.and_then(|lang| lang.as_str().parse::<harfrust::Language>().ok())
 }
 
-pub(crate) fn features_to_harfrust(features: &[FontFeature], out: &mut Vec<harfrust::Feature>) {
-    out.clear();
-    out.extend(features.iter().map(|feature| {
-        harfrust::Feature::new(
-            harfrust::Tag::new(&feature.tag.to_bytes()),
-            feature.value as u32,
-            ..,
-        )
-    }));
-}
-
 pub(crate) fn script_to_harfrust(script: parlance::Script) -> harfrust::Script {
     harfrust::Script::from_iso15924_tag(harfrust::Tag::new(&script.to_bytes()))
         .unwrap_or(harfrust::Script::UNKNOWN)
@@ -536,8 +560,8 @@ pub trait FontSelector {
     /// first character in the next segment.
     ///
     /// Segment boundaries are forced at these offsets (see [`Shaper::shape_text`]). This should
-    /// be used to split when shaping-relevant properties change (such as font size, language, or
-    /// font features).
+    /// be used to split when shaping-relevant properties change (such as font size,
+    /// language, or font variations).
     ///
     /// Currently this method also forces grapheme boundaries; that behavior is likely to move
     /// elsewhere in the future.
@@ -580,6 +604,11 @@ pub trait FontSelector {
     /// Get the options to shape the given font run with.
     ///
     /// The run is within `segment`, and will be shaped with `font`.
+    ///
+    /// # Panics
+    ///
+    /// [`Shaper::shape_text`] panics if any feature in [`ShapeOptions::features`] has an empty or
+    /// out-of-bounds [`RangedFeature::range`] (`end > run.char_range.end - run.char_range.start`).
     // TODO: we probably should allow users to pass in some data (like we allow passing
     // style_indices elsewhere), which we copy onto `ShapedRun`. That allows users to easily
     // correlate `ShapedRun`s with some data they themselves hold.
