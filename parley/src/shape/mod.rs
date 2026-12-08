@@ -218,7 +218,6 @@ impl<B: Brush> parley_engine::FontSelector for FontSelector<'_, '_, B> {
                 split = !nearly_eq(style.font_size, item_style.font_size)
                     || style.locale != item_style.locale
                     || style.font_variations != item_style.font_variations
-                    || style.font_features != item_style.font_features
                     || !nearly_eq(style.letter_spacing, item_style.letter_spacing)
                     || !nearly_eq(style.word_spacing, item_style.word_spacing);
             }
@@ -247,7 +246,6 @@ impl<B: Brush> parley_engine::FontSelector for FontSelector<'_, '_, B> {
         _font: FontInstanceRef<'_>,
     ) -> ShapeOptions<'_> {
         let item_style = &self.styles[usize::from(self.item_style_index)];
-        let style_features = self.rcx.features(item_style.font_features).unwrap_or(&[]);
 
         let whole_run = (0..(run.char_range.end - run.char_range.start) as u32).into();
         self.features_scratch.clear();
@@ -260,11 +258,29 @@ impl<B: Brush> parley_engine::FontSelector for FontSelector<'_, '_, B> {
                     range: whole_run,
                 }));
         }
-        self.features_scratch
-            .extend(style_features.iter().map(|&feature| RangedFeature {
-                feature,
-                range: whole_run,
-            }));
+
+        let char_styles = &self.char_style_indices[run.char_range];
+        let mut start = 0;
+        while let Some(&start_style) = char_styles.get(start) {
+            let font_features = self.styles[usize::from(start_style)].font_features;
+            let end = start
+                + char_styles[start..]
+                    .iter()
+                    .take_while(|&&style| {
+                        style == start_style
+                            || self.styles[usize::from(style)].font_features == font_features
+                    })
+                    .count();
+            if let Some(style_features) = self.rcx.features(font_features) {
+                let range = (start as u32..end as u32).into();
+                self.features_scratch.extend(
+                    style_features
+                        .iter()
+                        .map(|&feature| RangedFeature { feature, range }),
+                );
+            }
+            start = end;
+        }
 
         ShapeOptions {
             language: item_style.locale,
