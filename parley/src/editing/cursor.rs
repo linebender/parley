@@ -15,7 +15,7 @@ pub struct Cursor {
 impl Cursor {
     /// Creates a new cursor from the given byte index and affinity.
     pub fn from_byte_index<B: Brush>(layout: &Layout<B>, index: usize, affinity: Affinity) -> Self {
-        if let Some(cluster) = Cluster::from_byte_index(layout, index) {
+        if let Some(cluster) = &Cluster::from_byte_index(layout, index) {
             let index = cluster.text_range().start;
             Self {
                 index,
@@ -72,6 +72,37 @@ impl Cursor {
         )
     }
 
+    /// Steps with `step`, stepping through [removed](crate::layout::Run::is_removed) whitespace.
+    #[inline]
+    fn step_skipping_removed<'a, B: Brush>(
+        self,
+        layout: &'a Layout<B>,
+        step: impl Fn(Self, &'a Layout<B>, [Option<Cluster<'a, B>>; 2]) -> Self,
+    ) -> Self {
+        let mut clusters = self.visual_clusters(layout);
+        if !is_at_removed(&clusters) {
+            return step(self, layout, clusters);
+        }
+        core::hint::cold_path();
+        let origin = self.geometry(layout, 0.);
+        let mut current = self;
+        loop {
+            let next = step(current, layout, clusters);
+            if next == current {
+                // Ran out of text without leaving the removed whitespace, so don't move the cursor.
+                return self;
+            }
+            // TODO: Getting the visual_clusters (and the geometry) is O(n) in run length, so for a
+            // run with n removed whitespace characters, this is O(n²).
+            // We should instead be skipping that run entirely using a more run-native walk.
+            clusters = next.visual_clusters(layout);
+            if !is_at_removed(&clusters) || next.geometry(layout, 0.) != origin {
+                return next;
+            }
+            current = next;
+        }
+    }
+
     /// Returns the logical text index of the cursor.
     pub fn index(&self) -> usize {
         self.index
@@ -96,7 +127,14 @@ impl Cursor {
     /// in visual order.
     #[must_use]
     pub fn previous_visual<B: Brush>(&self, layout: &Layout<B>) -> Self {
-        let [left, right] = self.visual_clusters(layout);
+        self.step_skipping_removed(layout, Self::step_previous_visual)
+    }
+
+    fn step_previous_visual<'a, B: Brush>(
+        self,
+        layout: &'a Layout<B>,
+        [left, right]: [Option<Cluster<'a, B>>; 2],
+    ) -> Self {
         if let (Some(left), Some(right)) = (&left, &right)
             && left.is_soft_line_break()
         {
@@ -124,14 +162,21 @@ impl Cursor {
             };
             return Self::from_byte_index(layout, index, affinity_for_dir(left.is_rtl(), false));
         }
-        *self
+        self
     }
 
     /// Returns a new cursor that is positioned at the next cluster boundary
     /// in visual order.
     #[must_use]
     pub fn next_visual<B: Brush>(&self, layout: &Layout<B>) -> Self {
-        let [left, right] = self.visual_clusters(layout);
+        self.step_skipping_removed(layout, Self::step_next_visual)
+    }
+
+    fn step_next_visual<'a, B: Brush>(
+        self,
+        layout: &'a Layout<B>,
+        [left, right]: [Option<Cluster<'a, B>>; 2],
+    ) -> Self {
         if let (Some(left), Some(right)) = (&left, &right) {
             if left.is_soft_line_break() {
                 if left.is_rtl() && self.affinity == Affinity::Downstream {
@@ -165,7 +210,7 @@ impl Cursor {
             };
             return Self::from_byte_index(layout, index, affinity_for_dir(right.is_rtl(), true));
         }
-        *self
+        self
     }
 
     /// Returns a new cursor that is positioned at the next word boundary
@@ -382,6 +427,15 @@ impl Cursor {
 }
 
 // ---
+
+/// Whether either of a cursor's [visual clusters](Cursor::visual_clusters) is
+/// [removed](crate::layout::Run::is_removed) whitespace.
+fn is_at_removed<B: Brush>(clusters: &[Option<Cluster<'_, B>>; 2]) -> bool {
+    clusters
+        .iter()
+        .flatten()
+        .any(|cluster| cluster.run().is_removed())
+}
 
 fn affinity_for_dir(is_rtl: bool, moving_right: bool) -> Affinity {
     match (is_rtl, moving_right) {

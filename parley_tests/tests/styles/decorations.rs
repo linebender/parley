@@ -5,7 +5,7 @@
 
 use crate::test_name;
 use crate::util::{TestEnv, samples};
-use parley::style::StyleProperty;
+use parley::{StyleProperty, WhiteSpaceCollapse};
 
 // ============================================================================
 // Underline Tests
@@ -73,6 +73,24 @@ fn style_underline_across_line_break() {
     layout.break_all_lines(None);
 
     env.check_layout_snapshot(&layout);
+}
+
+#[test]
+fn style_underline_trailing_space_at_soft_wrap() {
+    let mut env = TestEnv::new(test_name!(), None);
+    let text = "one two";
+    for (mode, name) in [
+        (WhiteSpaceCollapse::Collapse, "removed"),
+        (WhiteSpaceCollapse::Preserve, "hanging"),
+    ] {
+        let mut builder = env.ranged_builder(text);
+        builder.push_default(StyleProperty::Underline(true));
+        builder.push_default(StyleProperty::WhiteSpaceCollapse(mode));
+        let mut layout = builder.build(text);
+        layout.break_all_lines(Some(30.));
+
+        env.with_name(name).check_layout_snapshot(&layout);
+    }
 }
 
 #[test]

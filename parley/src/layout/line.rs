@@ -356,6 +356,10 @@ impl<'a, B: Brush> Iterator for GlyphRunIter<'a, B> {
     fn next(&mut self) -> Option<Self::Item> {
         loop {
             let run = self.line.item(self.item_index)?;
+            if run.is_removed() {
+                self.item_index += 1;
+                continue;
+            }
 
             let line_slice = run.line_slice();
             let run_cluster_range = line_slice.shaped_clusters_range();

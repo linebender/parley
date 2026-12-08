@@ -173,6 +173,11 @@ pub(crate) struct LineItemData {
     /// a line broken in the middle of a grapheme also has an item starting inside a grapheme, but
     /// in that case, both pieces do get their own spacing.
     pub(crate) split_off_by_l1: bool,
+    /// This item consists entirely of whitespace which was removed at the end of the line.
+    ///
+    /// This item should not be rendered, and cursor operations should skip past it.
+    /// See [`WhiteSpaceCollapse`](crate::WhiteSpaceCollapse::Collapse).
+    pub(crate) removed: bool,
     /// If `Some`, this is item is a reshaped run, and this is that run's index into
     /// [`LayoutData::reshaped`].
     ///
