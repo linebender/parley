@@ -1889,10 +1889,6 @@ impl<B: Brush> Drop for BreakLines<'_, B> {
     }
 }
 
-/// The edit turning a soft hyphen at the end of a line broken at `line_end_char` into a hyphen.
-///
-/// A soft hyphen is invisible unless the line is broken right after it. There it becomes a hyphen,
-/// or a hyphen-minus if the font has no hyphen. If the font has neither, it stays invisible.
 fn soft_hyphen_edit(
     text: &str,
     shaped_text: &ShapedText,
