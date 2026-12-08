@@ -1119,19 +1119,16 @@ impl Reshaper {
         let local_start = chars.start - run.characters_range.start;
         let local_end = chars.end - run.characters_range.start;
         self.features.clear();
-        self.features.extend(
-            shaped.features()[run.features_range]
-                .iter()
-                .filter_map(|&f| {
-                    let start = f.start.max(local_start);
-                    let end = f.end.min(local_end);
-                    (start < end).then(|| harfrust::Feature {
-                        start: start - local_start,
-                        end: end - local_start,
+        self.features
+            .extend(
+                shaped.features()[run.features_range]
+                    .iter()
+                    .map(|&f| harfrust::Feature {
+                        start: f.start.clamp(local_start, local_end) - local_start,
+                        end: f.end.clamp(local_start, local_end) - local_start,
                         ..f
-                    })
-                }),
-        );
+                    }),
+            );
 
         let font_unit_scale = self.shape_like_run(shaped, run);
         let (shaped_clusters_range, glyphs_range) = push_glyph_buffer(
@@ -1459,12 +1456,26 @@ mod tests {
 
         // Global 4..7 is 2..5 within the second run. Only its first x is small caps.
         let mut out = ReshapedText::new();
-        let run = Reshaper::default().reshape(text, &shaped, 1, 4..7, None, None, &mut out);
+        let mut reshaper = Reshaper::default();
+        let run = reshaper.reshape(text, &shaped, 1, 4..7, None, None, &mut out);
         let slice = out.run_slice(&shaped, run);
         let ids: Vec<_> = slice
             .shaped_clusters_range()
             .flat_map(|i| slice.shaped_cluster_glyphs(i).map(|g| g.id))
             .collect();
         assert_eq!(ids, [small, normal, normal]);
+
+        // Past the small-caps span, the feature stays in the plan key but affects no glyphs.
+        let run = reshaper.reshape(text, &shaped, 1, 5..7, None, None, &mut out);
+        let original = shaped.features()[shaped.runs()[1].features_range][0];
+        assert_eq!(
+            reshaper.features.as_slice(),
+            &[harfrust::Feature {
+                start: 0,
+                end: 0,
+                ..original
+            }]
+        );
+        assert_eq!(first_glyph(out.run_slice(&shaped, run)), normal);
     }
 }
