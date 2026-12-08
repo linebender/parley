@@ -287,6 +287,22 @@ fn style_features_ligatures_rtl_cluster_details() {
     env.check_layout_snapshot(&layout);
 }
 
+#[test]
+fn style_features_ranged_kerning() {
+    let mut env = TestEnv::new(test_name!(), None);
+
+    let small_caps = FontFeatures::List(Cow::Borrowed(&[FontFeature {
+        tag: Tag::new(b"smcp"),
+        value: 1,
+    }]));
+    let text = "Lty";
+    let mut builder = env.ranged_builder(text);
+    builder.push(StyleProperty::FontFeatures(small_caps), 1..2);
+    let mut layout = builder.build(text);
+    layout.break_all_lines(None);
+
+    env.check_layout_snapshot(&layout);
+}
 // ============================================================================
 // Locale Tests
 // ============================================================================
