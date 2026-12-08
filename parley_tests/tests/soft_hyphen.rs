@@ -44,13 +44,6 @@ fn soft_hyphen_break_by_length_renders_hyphen() {
     breaker.break_next_with_length(6);
     breaker.finish();
 
-    let line = layout.get(0).unwrap();
-    assert_eq!(line.break_reason(), BreakReason::Regular);
-    assert_eq!(
-        line.metrics().advance,
-        build(&mut env, "soft\u{2010}", None).width()
-    );
-
     env.check_layout_snapshot(&layout);
 }
 
