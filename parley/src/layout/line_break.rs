@@ -1906,6 +1906,7 @@ fn soft_hyphen_edit(
     let run_index = shaped_text
         .runs()
         .partition_point(|run| run.characters_range.end < line_end_char);
+    // TODO: If this wasn't the primary font, we should run fallback on these characters first to see if the same font is selected
     let font = &shaped_text.fonts()[shaped_text.runs()[run_index].font_index];
     let hyphen = if reshaper.has_char(font, '\u{2010}') {
         "\u{2010}"
