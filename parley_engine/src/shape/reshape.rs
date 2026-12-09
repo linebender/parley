@@ -1440,7 +1440,7 @@ mod tests {
         let shaped = shape_runs_with_features(
             text,
             SingleFont(font_instance(ROBOTO)),
-            alloc::vec![2],
+            &[2],
             &[&[], &[small_caps]],
             false,
         );

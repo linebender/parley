@@ -279,7 +279,6 @@ impl ShapedText {
         text: &str,
         range: TextRange,
         segment: &Segment,
-        is_item_start: bool,
         options: &ShapeOptions<'_>,
         char_info: &[CharInfo],
         char_style_indices: &[u16],
@@ -346,13 +345,6 @@ impl ShapedText {
                 grapheme_start: info.is_grapheme_start(),
             });
         }
-        // TODO: we force a grapheme break at the start of an item, as itemization could have split
-        // a grapheme into two. Ideally, grapheme segmentation would be reset at item boundaries
-        // instead, at which point this will always be true.
-        if is_item_start && range.char_range.start == segment.range.char_range.start {
-            self.characters[characters_start].grapheme_start = true;
-        }
-
         let (shaped_clusters_range, glyphs_range) = push_glyph_buffer(
             &mut self.shaped_clusters,
             &mut self.glyphs,
@@ -695,16 +687,11 @@ pub(crate) mod tests {
     }
 
     struct TestSelector<'a, F> {
-        item_ends: vec::IntoIter<u32>,
         fonts: F,
         run_features: core::slice::Iter<'a, &'a [RangedFeature]>,
     }
 
     impl<F: SelectFont> FontSelector for TestSelector<'_, F> {
-        fn next_shaping_boundary(&mut self) -> Option<u32> {
-            self.item_ends.next()
-        }
-
         fn select_font(
             &mut self,
             _segment: &Segment,
@@ -729,13 +716,14 @@ pub(crate) mod tests {
         }
     }
 
-    fn analyze(text: &str) -> Analysis {
+    fn analyze(text: &str, grapheme_segmentation_resets: &[usize]) -> Analysis {
         let mut analysis = Analysis::new();
         Analyzer::new().analyze(
             text,
             &AnalysisOptions {
                 line_break: &[],
                 line_break_override: None,
+                grapheme_segmentation_resets,
                 ..AnalysisOptions::default()
             },
             &mut analysis,
@@ -758,11 +746,11 @@ pub(crate) mod tests {
     pub(crate) fn shape_runs_with_features(
         text: &str,
         fonts: impl SelectFont,
-        item_ends: Vec<u32>,
+        shaping_boundaries: &[usize],
         run_features: &[&[RangedFeature]],
         produce_safe_to_concat_flags: bool,
     ) -> ShapedText {
-        let analysis = analyze(text);
+        let analysis = analyze(text, &[]);
         let mut shaper = Shaper::default();
         let mut shaped = ShapedText::new();
 
@@ -772,8 +760,8 @@ pub(crate) mod tests {
             text,
             &analysis,
             &char_style_indices,
+            shaping_boundaries,
             TestSelector {
-                item_ends: item_ends.into_iter(),
                 fonts,
                 run_features: run_features.iter(),
             },
@@ -788,7 +776,7 @@ pub(crate) mod tests {
         fonts: impl SelectFont,
         produce_safe_to_concat_flags: bool,
     ) -> ShapedText {
-        shape_runs_with_features(text, fonts, vec![], &[], produce_safe_to_concat_flags)
+        shape_runs_with_features(text, fonts, &[], &[], produce_safe_to_concat_flags)
     }
 
     /// A run can shape into no glyphs at all: `HarfRust` normally shapes `default-ignorable`
@@ -929,49 +917,48 @@ pub(crate) mod tests {
         }
     }
 
-    /// An item boundary forces a grapheme boundary.
     #[test]
-    fn item_boundaries_force_grapheme_start() {
-        // Two regional indicators forming a single flag grapheme...
-        let text = "\u{1F1E6}\u{1F1E7}";
-        let char_style_indices = vec![0; text.chars().count()];
-        let analysis = analyze(text);
-        assert_eq!(
-            analysis
-                .char_info()
-                .iter()
-                .map(|info| info.is_grapheme_start())
-                .collect::<Vec<_>>(),
-            [true, false]
-        );
+    fn shaping_boundary_and_grapheme_segmentation_reset() {
+        // Normally, when there are three regional indicator symbols, the first two form a flag
+        // grapheme.
+        //
+        // But here we shape with a shaping boundary after the first symbol. If we used a font with
+        // flag emojis, that would let the last two symbols shape into a flag emoji. The grapheme of
+        // the first two symbols still spans that boundary, unless we also reset grapheme
+        // segmentation there. In that case, it's the last two symbols that form a grapheme.
+        let text = "\u{1F1E6}\u{1F1E7}\u{1F1E8}";
 
-        let font = font_instance(ROBOTO);
-        let mut shaper = Shaper::default();
-        let mut shaped = ShapedText::new();
+        let shape = |grapheme_segmentation_resets: &[usize]| {
+            let analysis = analyze(text, grapheme_segmentation_resets);
+            let mut shaped = ShapedText::new();
+            Shaper::default().shape_text(
+                text,
+                &analysis,
+                &[0; 3],
+                &[4],
+                TestSelector {
+                    fonts: SingleFont(font_instance(ROBOTO)),
+                    run_features: [].iter(),
+                },
+                false,
+                &mut shaped,
+            );
+            shaped
+        };
+        let grapheme_starts = |shaped: &ShapedText| -> Vec<bool> {
+            shaped.characters.iter().map(|c| c.grapheme_start).collect()
+        };
 
-        // ...split over two items.
-        shaper.shape_text(
-            text,
-            &analysis,
-            &char_style_indices,
-            TestSelector {
-                item_ends: vec![1, 2].into_iter(),
-                fonts: SingleFont(font),
-                run_features: [].iter(),
-            },
-            false,
-            &mut shaped,
-        );
-
-        let grapheme_starts: Vec<bool> =
-            shaped.characters.iter().map(|c| c.grapheme_start).collect();
-        assert_eq!(grapheme_starts, [true, true]);
-
+        let shaped = shape(&[]);
         assert_eq!(shaped.runs().len(), 2);
+        assert_eq!(grapheme_starts(&shaped), [true, false, true]);
+        assert!(shaped.run_slice(0).grapheme_continues_after());
+        assert!(shaped.run_slice(1).grapheme_continues_before());
+
+        let shaped = shape(&[4]);
+        assert_eq!(shaped.runs().len(), 2);
+        assert_eq!(grapheme_starts(&shaped), [true, true, false]);
         assert!(!shaped.run_slice(0).grapheme_continues_after());
         assert!(!shaped.run_slice(1).grapheme_continues_before());
-
-        // But note that, had we had three regional indicator symbols, like `[R0 R1 R2]` itemized as
-        // `[R0] [R1 R2]`, the last pair should form a single grapheme. We don't do that currently.
     }
 }
