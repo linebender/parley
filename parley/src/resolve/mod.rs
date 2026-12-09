@@ -16,7 +16,6 @@ use super::style::{
 };
 use crate::font::FontContext;
 use crate::style::TextStyle;
-use crate::util::nearly_eq;
 use crate::{CollapsedSpace, TextWrapMode, WhiteSpaceCollapse, WordBreak};
 use crate::{LineBreak, LineHeight, OverflowWrap, VerticalAlign, layout};
 use core::borrow::Borrow;
@@ -493,7 +492,7 @@ impl<B: Brush> ResolvedStyle<B> {
         use ResolvedProperty::*;
         match property {
             FontFamily(value) => self.font_family == *value,
-            FontSize(value) => nearly_eq(self.font_size, *value),
+            FontSize(value) => self.font_size == *value,
             FontWidth(value) => self.font_width == *value,
             FontStyle(value) => self.font_style == *value,
             FontWeight(value) => self.font_weight == *value,
@@ -509,10 +508,10 @@ impl<B: Brush> ResolvedStyle<B> {
             StrikethroughOffset(value) => self.strikethrough.offset == *value,
             StrikethroughSize(value) => self.strikethrough.size == *value,
             StrikethroughBrush(value) => self.strikethrough.brush == *value,
-            LineHeight(value) => self.line_height.nearly_eq(*value),
-            VerticalAlign(value) => self.vertical_align.nearly_eq(*value),
-            WordSpacing(value) => nearly_eq(self.word_spacing, *value),
-            LetterSpacing(value) => nearly_eq(self.letter_spacing, *value),
+            LineHeight(value) => self.line_height == *value,
+            VerticalAlign(value) => self.vertical_align == *value,
+            WordSpacing(value) => self.word_spacing == *value,
+            LetterSpacing(value) => self.letter_spacing == *value,
             WordBreak(value) => self.word_break == *value,
             LineBreak(value) => self.line_break == *value,
             OverflowWrap(value) => self.overflow_wrap == *value,
