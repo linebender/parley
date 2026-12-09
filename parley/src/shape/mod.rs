@@ -57,6 +57,8 @@ pub(crate) fn push_shaping_boundaries<B: Brush>(
         let mut item_style = &styles[usize::from(first.style_index)];
         for style_run in style_runs {
             let style = &styles[usize::from(style_run.style_index)];
+            // TODO: we probably shouldn't itemize on word and letter spacing: we should just ensure
+            // we don't ligate if they're non-zero.
             if !nearly_eq(style.font_size, item_style.font_size)
                 || style.locale != item_style.locale
                 || style.font_variations != item_style.font_variations
@@ -121,11 +123,6 @@ pub(crate) fn shape_text<'a, B: Brush>(
 
         layout.data.process_shaped_run(
             shaped_run_idx,
-            // TODO: should we get the *item's* style here?
-            //
-            // Using the run's style for word and letter spacing is probably correct (and in fact,
-            // we probably shouldn't itemize on them; we should just ensure we don't ligate if
-            // they're non-zero).
             run_style,
             Spacing::new(
                 run_style.word_spacing,
