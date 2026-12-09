@@ -63,6 +63,7 @@ mod script;
 mod synthesis;
 mod tag;
 mod text;
+mod text_spacing_trim;
 
 pub use bidi::{BidiControl, BidiDirection, BidiLevel, BidiOverride};
 pub use font::{FontStyle, FontWeight, FontWidth};
@@ -74,3 +75,6 @@ pub use script::{ParseScriptError, Script};
 pub use synthesis::Synthesis;
 pub use tag::{FontFeature, FontVariation, ParseSettingsError, ParseSettingsErrorKind, Tag};
 pub use text::{BaseDirection, LineBreak, OverflowWrap, TextWrapMode, WordBreak};
+pub use text_spacing_trim::{
+    TextSpacingTrim, TextSpacingTrimAdjacent, TextSpacingTrimEnd, TextSpacingTrimStart,
+};

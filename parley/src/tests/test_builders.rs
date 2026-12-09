@@ -203,6 +203,12 @@ fn assert_builders_produce_same_result<'b>(
     assert_eq_layout_data(&layout_truth.data, &layout.data, "lcx_d_rb_one");
 }
 
+const TRIM_ADJACENT: crate::TextSpacingTrim = crate::TextSpacingTrim::new(
+    crate::TextSpacingTrimStart::Space,
+    crate::TextSpacingTrimAdjacent::Trim,
+    crate::TextSpacingTrimEnd::Space,
+);
+
 /// Returns a root style that uses non-default values.
 ///
 /// The [`TreeBuilder`] version of [`set_root_style`].
@@ -238,6 +244,7 @@ fn create_root_style() -> TextStyle<'static, 'static, ColorBrush> {
         white_space_collapse: WhiteSpaceCollapse::PreserveBreaks,
         // Only affects the `TreeBuilder`, which collapses white space.
         collapsed_space: crate::CollapsedSpace::Space,
+        text_spacing_trim: TRIM_ADJACENT,
     }
 }
 
@@ -273,6 +280,7 @@ fn set_root_style(rb: &mut RangedBuilder<'_, ColorBrush>) {
     rb.push_default(StyleProperty::WordBreak(WordBreak::BreakAll));
     rb.push_default(StyleProperty::LineBreak(LineBreak::Loose));
     rb.push_default(StyleProperty::OverflowWrap(OverflowWrap::Anywhere));
+    rb.push_default(TRIM_ADJACENT);
     rb.push_default(StyleProperty::WhiteSpaceCollapse(
         WhiteSpaceCollapse::PreserveBreaks,
     ));
