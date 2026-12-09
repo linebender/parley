@@ -130,6 +130,11 @@ impl Itemizer<'_> {
         let mut item_bidi_level = BidiLevel::new(0); // Initialized in the loop.
 
         let start_byte_offset = self.char_indices.offset();
+        if self.shaping_boundaries.first() == Some(&start_byte_offset) {
+            self.shaping_boundaries = &self.shaping_boundaries[1..];
+        }
+        let shaping_boundary = self.shaping_boundaries.first().copied();
+
         let mut item_char_len = 0;
         loop {
             let bidi_level = if self.bidi_levels.is_empty() {
@@ -155,15 +160,11 @@ impl Itemizer<'_> {
                 self.current_script = script;
             }
 
-            if bidi_level != item_bidi_level || script != self.current_script {
+            if bidi_level != item_bidi_level
+                || script != self.current_script
+                || shaping_boundary == Some(self.char_indices.offset())
+            {
                 break;
-            }
-
-            if self.shaping_boundaries.first() == Some(&self.char_indices.offset()) {
-                self.shaping_boundaries = &self.shaping_boundaries[1..];
-                if item_char_len > 0 {
-                    break;
-                }
             }
 
             self.char_indices.next().expect("The passed in `text` was not of the same length as the text used to generate `Analysis`");
