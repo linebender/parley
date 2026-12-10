@@ -465,8 +465,8 @@ impl<'a, B: Brush> Cluster<'a, B> {
     /// on the containing line.
     pub fn visual_offset(&self) -> Option<f32> {
         let layout = &self.run.layout.data;
-        // TODO: A `Run` without `line_data` only happens during line breaking. Should turn this
-        // method into returning `f32` infallibly?
+        // TODO: a `Run` without `line_data` only happens during line breaking, where we don't have
+        // `Cluster`s yet. Should this method return `f32` infallibly?
         let item = self.run.line_data?;
         let line = &layout.lines[self.run.line_index as usize];
         let mut offset = line.metrics.offset + line.metrics.inline_min_coord;
