@@ -465,16 +465,16 @@ impl<'a, B: Brush> Cluster<'a, B> {
     /// on the containing line.
     pub fn visual_offset(&self) -> Option<f32> {
         let layout = &self.run.layout.data;
-        let line = layout.lines.get(self.run.line_index as usize)?;
+        // TODO: A `Run` without `line_data` only happens during line breaking. Should turn this
+        // method into returning `f32` infallibly?
+        let item = self.run.line_data?;
+        let line = &layout.lines[self.run.line_index as usize];
         let mut offset = line.metrics.offset + line.metrics.inline_min_coord;
         // The runs visually before this cluster's run.
-        let (before, rest) =
-            layout.line_items[line.item_range].split_at_checked(self.run.index as usize)?;
-        for item in before {
-            offset += item.advance_in(layout, item.shaped_cluster_range);
+        for before in &layout.line_items[line.item_range][..self.run.index as usize] {
+            offset += before.advance_in(layout, before.shaped_cluster_range);
         }
         // The atoms visually before this cluster's atom.
-        let item = rest.first()?;
         let run_clusters = item.shaped_cluster_range;
         let atom_clusters = self.atom.shaped_clusters_range();
         offset += item.advance_in(
