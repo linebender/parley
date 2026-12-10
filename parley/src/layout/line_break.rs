@@ -22,7 +22,7 @@ use crate::{BaselineShift, OverflowWrap, TextWrapMode, VerticalAlign, WhiteSpace
 
 use core::range::Range;
 use parley_engine::shape::{
-    Character, PendingLine, ReshapedTextMark, Reshaper, ShapedCluster, Whitespace,
+    Character, Edit, PendingLine, ReshapedTextMark, Reshaper, ShapedCluster, Whitespace,
 };
 use parley_engine::{ShapedSlice, ShapedText};
 use smallvec::SmallVec;
@@ -1110,7 +1110,8 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                 // in the non-hanging part.
                 return false;
             }
-            let (_, advance) = reshape_line(&mut this.reshaper, text, shaped_text, line);
+            let end_edit = soft_hyphen_edit(text, shaped_text, &mut this.reshaper, line.chars.end);
+            let (_, advance) = reshape_line(&mut this.reshaper, text, shaped_text, line, end_edit);
             advance > max_advance
         }
 
@@ -1321,12 +1322,15 @@ impl<'a, B: Brush> BreakLines<'a, B> {
             // If the line's start was reshaped, we first walk those reshaped clusters, then come
             // back for the rest of the run.
             let in_reshaped_start = self.state.line.in_reshaped_start;
-            let slice = if in_reshaped_start {
+            // The reshaped start's slice borrows the reshaper, so it can't also measure soft hyphen edits
+            let (slice, mut soft_hyphen_reshaper) = if in_reshaped_start {
                 let data = &self.layout.data;
                 let start = self.state.line.chars.start;
-                reshaped_start(&mut self.reshaper, &data.text, &data.shaped_text, start).unwrap()
+                let slice =
+                    reshaped_start(&mut self.reshaper, &data.text, &data.shaped_text, start);
+                (slice.unwrap(), None)
             } else {
-                slice
+                (slice, Some(&mut self.reshaper))
             };
 
             // Iterate over the remaining shaped clusters in the run.
@@ -1383,7 +1387,25 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                         // We don't record boundaries when the advance is 0. As we do not want overflowing content to cause extra consecutive
                         // line breaks. We should accept the overflowing fragment in that scenario.
                         if self.state.line.x != 0.0 {
-                            self.state.mark_line_break_opportunity();
+                            // The first opportunity is kept even if it results in an overflowing
+                            // fragment. Otherwise, an opportunity whose rendered soft hyphen would
+                            // overflow isn't marked.
+                            let fits = match &mut soft_hyphen_reshaper {
+                                Some(reshaper) if self.state.prev_boundary.is_some() => {
+                                    soft_hyphen_break_fits(
+                                        &self.layout.data.text,
+                                        &self.layout.data.shaped_text,
+                                        reshaper,
+                                        self.state.line.x,
+                                        cluster.chars_range().start,
+                                        fit_max_advance,
+                                    )
+                                }
+                                _ => true,
+                            };
+                            if fits {
+                                self.state.mark_line_break_opportunity();
+                            }
                         }
                     } else if
                     // This text can contribute "emergency" line breaks.
@@ -1867,6 +1889,48 @@ impl<B: Brush> Drop for BreakLines<'_, B> {
     }
 }
 
+fn soft_hyphen_edit(
+    text: &str,
+    shaped_text: &ShapedText,
+    reshaper: &mut Reshaper,
+    line_end_char: u32,
+) -> Option<Edit<'static>> {
+    let last = shaped_text.characters()[..line_end_char as usize].last()?;
+    if !text[last.text_byte_range()].starts_with('\u{AD}') {
+        return None;
+    }
+    let run_index = shaped_text
+        .runs()
+        .partition_point(|run| run.characters_range.end < line_end_char);
+    // TODO: If this wasn't the primary font, we should run fallback on these characters first to see if the same font is selected
+    let font = &shaped_text.fonts()[shaped_text.runs()[run_index].font_index];
+    let hyphen = if reshaper.has_char(font, '\u{2010}') {
+        "\u{2010}"
+    } else if reshaper.has_char(font, '\u{002d}') {
+        "\u{002d}"
+    } else {
+        return None;
+    };
+    Some(Edit::new(1, hyphen))
+}
+
+/// Whether a line of advance `line_x` broken at `line_end_char` still fits once a soft hyphen there
+/// becomes visible.
+fn soft_hyphen_break_fits(
+    text: &str,
+    shaped_text: &ShapedText,
+    reshaper: &mut Reshaper,
+    line_x: f32,
+    line_end_char: u32,
+    fit_max_advance: f32,
+) -> bool {
+    let Some(edit) = soft_hyphen_edit(text, shaped_text, reshaper, line_end_char) else {
+        return true;
+    };
+    let end = reshaper.measure_end(text, shaped_text, line_end_char, Some(edit));
+    line_x + end.advance_delta() <= fit_max_advance
+}
+
 fn commit_line<B: Brush>(
     layout: &mut Layout<B>,
     reshaper: &mut Reshaper,
@@ -1879,15 +1943,23 @@ fn commit_line<B: Brush>(
     let shaped_text = &layout.data.shaped_text;
     let shaped_clusters = shaped_text.shaped_clusters();
 
-    // Reshape the line if its edges fell at positions that are unsafe to break at.
+    let end_edit = match break_reason {
+        BreakReason::Regular | BreakReason::Emergency => {
+            soft_hyphen_edit(&layout.data.text, shaped_text, reshaper, state.chars.end)
+        }
+        BreakReason::Explicit | BreakReason::None => None,
+    };
+    // Reshape the line if its edges fell at positions that are unsafe to break at, or if its end
+    // is edited.
     let (reshaped_line, reshaped_advance) =
         (edge_is_unsafe_to_break(shaped_text, state.chars.start, state.clusters.start)
-            || edge_is_unsafe_to_break(shaped_text, state.chars.end, state.clusters.end))
+            || edge_is_unsafe_to_break(shaped_text, state.chars.end, state.clusters.end)
+            || end_edit.is_some())
         .then(
             #[inline(never)]
             || {
                 let text = &layout.data.text;
-                let (line, advance) = reshape_line(reshaper, text, shaped_text, state);
+                let (line, advance) = reshape_line(reshaper, text, shaped_text, state, end_edit);
                 let line = reshaper.push_line(text, shaped_text, &line, &mut layout.data.reshaped);
                 (line, advance)
             },
@@ -2137,6 +2209,7 @@ fn reshape_line(
     text: &str,
     shaped_text: &ShapedText,
     line: &LineState,
+    end_edit: Option<Edit<'static>>,
 ) -> (PendingLine<'static>, f32) {
     let (start, start_slice) = reshaper.measure_start(text, shaped_text, line.chars.start, None);
     // We've walked the reshaped start of the line at least partially, and so part of the line's
@@ -2159,7 +2232,7 @@ fn reshape_line(
         // We walked the whole reshaped start (including if there is no reshaped start).
         _ => start.advance_delta(),
     };
-    let end = reshaper.measure_end(text, shaped_text, line.chars.end, None);
+    let end = reshaper.measure_end(text, shaped_text, line.chars.end, end_edit);
     let pending = reshaper.line(text, shaped_text, &start, &end);
     (
         pending,

@@ -11,7 +11,7 @@ use alloc::{string::String, vec::Vec};
 use harfrust::ShapeOptions as HarfShapeOptions;
 
 use crate::{
-    Glyph, ShapedRun, ShapedSlice, ShapedText,
+    FontInstance, Glyph, ShapedRun, ShapedSlice, ShapedText,
     itemize::TextRange,
     lru_cache::{LruCache, LruStore},
     shape::{
@@ -443,6 +443,19 @@ impl Default for Reshaper {
     }
 }
 
+/// Get the font without variations applied, creating it if it isn't cached.
+fn base_font<'a>(
+    shape_data_cache: &'a mut LruCache<cache::ShapeDataKey, harfrust::Font>,
+    font: &FontInstance,
+) -> &'a harfrust::Font {
+    let face = cache::ShapeDataKey::new(font.font.data.id(), font.font.index);
+    shape_data_cache.entry(face, || {
+        let (data, _) = font.font.data.clone().into_raw_parts();
+        // TODO: How do we want to handle errors like this?
+        harfrust::Font::new(data, font.font.index).unwrap()
+    })
+}
+
 impl core::fmt::Debug for Reshaper {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Reshaper").finish_non_exhaustive()
@@ -458,6 +471,14 @@ impl Reshaper {
         for slot in &mut self.cache.slots {
             slot.chars = None;
         }
+    }
+
+    /// Whether `font` maps `c` to a glyph.
+    pub fn has_char(&mut self, font: &FontInstance, c: char) -> bool {
+        base_font(&mut self.shape_data_cache, font)
+            .charmap()
+            .map_unicode(c)
+            .is_some()
     }
 
     /// Measure the effect of starting a line at character index `line_start_char` with the given
@@ -1168,13 +1189,8 @@ impl Reshaper {
     fn shape_like_run(&mut self, shaped: &ShapedText, run: &ShapedRun) -> f32 {
         let font = &shaped.fonts()[run.font_index];
         let face = cache::ShapeDataKey::new(font.font.data.id(), font.font.index);
-        let base_font = self.shape_data_cache.entry(face, || {
-            let (data, _) = font.font.data.clone().into_raw_parts();
-            // TODO: How do we want to handle errors like this?
-            harfrust::Font::new(data, font.font.index).unwrap()
-        });
         // The run's coordinates already include the synthesis's and the item's variations.
-        let instance = base_font
+        let instance = base_font(&mut self.shape_data_cache, font)
             .instance_builder()
             .normalized_coords(
                 shaped.normalized_coords()[run.normalized_coords_range]
