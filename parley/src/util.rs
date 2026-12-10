@@ -5,10 +5,6 @@
 
 use core::ops::{Bound, Range, RangeBounds};
 
-pub(crate) fn nearly_eq(x: f32, y: f32) -> bool {
-    (x - y).abs() < f32::EPSILON
-}
-
 /// Resolves a `RangeBounds` into a range in the range 0..len.
 pub(crate) fn resolve_range(range: impl RangeBounds<usize>, len: usize) -> Range<usize> {
     let start = match range.start_bound() {

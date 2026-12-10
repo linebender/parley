@@ -23,8 +23,6 @@ pub use fontique::Language;
 pub use parlance::{LineBreak, OverflowWrap, TextWrapMode, WordBreak};
 pub use styleset::StyleSet;
 
-use crate::util::nearly_eq;
-
 /// Whitespace collapsing and hanging behavior.
 ///
 /// Note: Currently only the [`TreeBuilder`](crate::TreeBuilder) collapses white space. The
@@ -97,15 +95,6 @@ impl Default for LineHeight {
 impl LineHeight {
     /// The recommended `LineHeight` for CSS's `line-height: normal`.
     pub const NORMAL: Self = Self::MetricsRelative(1.0);
-
-    pub(crate) fn nearly_eq(self, other: Self) -> bool {
-        match (self, other) {
-            (Self::MetricsRelative(a), Self::MetricsRelative(b))
-            | (Self::FontSizeRelative(a), Self::FontSizeRelative(b))
-            | (Self::Absolute(a), Self::Absolute(b)) => nearly_eq(a, b),
-            _ => false,
-        }
-    }
 
     pub(crate) fn scale(self, scale: f32) -> Self {
         match self {
@@ -229,14 +218,6 @@ impl VerticalAlign {
     /// box rather than to its parent span.
     pub fn is_line_relative(self) -> bool {
         matches!(self.shift, BaselineShift::Top | BaselineShift::Bottom)
-    }
-
-    pub(crate) fn nearly_eq(self, other: Self) -> bool {
-        self.alignment == other.alignment
-            && match (self.shift, other.shift) {
-                (BaselineShift::Length(a), BaselineShift::Length(b)) => nearly_eq(a, b),
-                (a, b) => a == b,
-            }
     }
 
     pub(crate) fn scale(self, scale: f32) -> Self {
