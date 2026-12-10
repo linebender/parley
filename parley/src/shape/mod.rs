@@ -12,7 +12,6 @@ use super::layout::Layout;
 use super::resolve::{ResolveContext, ResolvedStyle, StyleRun};
 use super::style::{Brush, FontFeature};
 use crate::FloatedBox;
-use crate::util::{nearly_eq, nearly_zero};
 use crate::{FontContext, FontData, Spacing};
 
 use fontique::{self, Query, QueryFamily, QueryFont};
@@ -59,12 +58,12 @@ pub(crate) fn push_shaping_boundaries<B: Brush>(
             let style = &styles[usize::from(style_run.style_index)];
             // TODO: we probably shouldn't itemize on word and letter spacing: we should just ensure
             // we don't ligate if they're non-zero.
-            if !nearly_eq(style.font_size, item_style.font_size)
+            if style.font_size != item_style.font_size
                 || style.locale != item_style.locale
                 || style.font_variations != item_style.font_variations
                 || style.font_features != item_style.font_features
-                || !nearly_eq(style.letter_spacing, item_style.letter_spacing)
-                || !nearly_eq(style.word_spacing, item_style.word_spacing)
+                || style.letter_spacing != item_style.letter_spacing
+                || style.word_spacing != item_style.word_spacing
             {
                 shaping_splits.push(style_run.range.start);
                 item_style = style;
@@ -215,7 +214,7 @@ impl<B: Brush> parley_engine::FontSelector for FontSelector<'_, '_, B> {
         let whole_run = (0..(run.char_range.end - run.char_range.start) as u32).into();
         self.features_scratch.clear();
         // Merge font features with letter-spacing ligature suppression.
-        if !nearly_zero(style.letter_spacing) && !segment.script.is_cursive() {
+        if style.letter_spacing != 0. && !segment.script.is_cursive() {
             // Later values override earlier values.
             self.features_scratch
                 .extend(OPTIONAL_LIGATURES_OFF.iter().map(|&feature| RangedFeature {
