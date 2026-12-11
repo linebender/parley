@@ -22,7 +22,7 @@ use icu_segmenter::{
     LineSegmenterBorrowed, WordSegmenter,
 };
 use parlance::{BaseDirection, BidiLevel, LineBreak, WordBreak};
-use parley_data::Properties;
+use parley_data::{Properties, TextSpacingTrimClass};
 
 use crate::bidi;
 use crate::break_overrides::LineBreakContext;
@@ -322,6 +322,8 @@ impl SegmenterKey {
 pub struct CharInfo {
     /// The Unicode script this character belongs to.
     pub script: Script,
+    /// The character's categorisation for `text-spacing-trim`.
+    pub text_spacing_trim_class: TextSpacingTrimClass,
     flags: u16,
 }
 
@@ -377,9 +379,11 @@ impl CharInfo {
         is_emoji_modifier_base: bool,
         is_default_ignorable: bool,
         is_bidi_reset_at_line_end: bool,
+        text_spacing_trim_class: TextSpacingTrimClass,
     ) -> Self {
         Self {
             script,
+            text_spacing_trim_class,
             flags: (is_variation_selector as u16) << Self::VARIATION_SELECTOR_SHIFT
                 | (is_region_indicator as u16) << Self::REGION_INDICATOR_SHIFT
                 | (is_control as u16) << Self::CONTROL_SHIFT
@@ -909,6 +913,7 @@ pub(crate) fn analyze_text(
             properties.is_emoji_modifier_base(),
             properties.is_default_ignorable(),
             bidi::is_reset_at_line_end(bidi_class),
+            properties.text_spacing_trim_class(),
         ));
     }
 
