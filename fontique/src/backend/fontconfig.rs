@@ -14,7 +14,7 @@ use std::{
     sync::Arc,
 };
 
-#[cfg(feature = "fontconfig-dlopen")]
+#[cfg(feature = "fontconfig_dlopen")]
 use fontconfig_sys::statics::{LIB, LIB_RESULT};
 use fontconfig_sys::{
     FcChar8, FcCharSet, FcConfig, FcFontSet, FcLangSet, FcMatchKind, FcMatchPattern, FcPattern,
@@ -23,7 +23,7 @@ use fontconfig_sys::{
     constants::{FC_CHARSET, FC_FAMILY, FC_FILE, FC_INDEX, FC_LANG, FC_SLANT, FC_WEIGHT, FC_WIDTH},
     ffi_dispatch,
 };
-#[cfg(not(feature = "fontconfig-dlopen"))]
+#[cfg(not(feature = "fontconfig_dlopen"))]
 use fontconfig_sys::{
     FcCharSetAddChar, FcCharSetCopy, FcCharSetCreate, FcCharSetDestroy, FcConfigBuildFonts,
     FcConfigDestroy, FcConfigGetFonts, FcConfigReference, FcConfigSubstitute, FcFontMatch,
@@ -88,7 +88,7 @@ impl Pattern {
     fn new() -> Option<Self> {
         Some(unsafe {
             Self::from_raw(
-                ffi_dispatch!(feature = "fontconfig-dlopen", LIB, FcPatternCreate,),
+                ffi_dispatch!(feature = "fontconfig_dlopen", LIB, FcPatternCreate,),
                 Ownership::Application,
             )?
         })
@@ -100,7 +100,7 @@ impl Pattern {
         if ownership == Ownership::Fontconfig {
             unsafe {
                 ffi_dispatch!(
-                    feature = "fontconfig-dlopen",
+                    feature = "fontconfig_dlopen",
                     LIB,
                     FcPatternReference,
                     inner.as_ptr()
@@ -114,7 +114,7 @@ impl Pattern {
         // All objects passed to FcPatternAddWhatever are cloned.
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcPatternAddString,
                 self.inner.as_ptr(),
@@ -127,7 +127,7 @@ impl Pattern {
     fn add_charset(&mut self, object: &CStr, s: &CharSet) -> bool {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcPatternAddCharSet,
                 self.inner.as_ptr(),
@@ -140,7 +140,7 @@ impl Pattern {
     fn add_langset(&mut self, object: &CStr, s: &LangSet) -> bool {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcPatternAddLangSet,
                 self.inner.as_ptr(),
@@ -158,7 +158,7 @@ impl Pattern {
         let mut dest: *mut FcChar8 = std::ptr::null_mut();
         let result = unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcPatternGetString,
                 self.inner.as_ptr(),
@@ -178,7 +178,7 @@ impl Pattern {
         let mut dest = 0;
         let result = unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcPatternGetInteger,
                 self.inner.as_ptr(),
@@ -198,7 +198,7 @@ impl Clone for Pattern {
     fn clone(&self) -> Self {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcPatternReference,
                 self.inner.as_ptr()
@@ -212,7 +212,7 @@ impl Drop for Pattern {
     fn drop(&mut self) {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcPatternDestroy,
                 self.inner.as_ptr()
@@ -225,7 +225,7 @@ impl std::fmt::Debug for Pattern {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match NonNull::new(unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcNameUnparse,
                 self.inner.as_ptr()
@@ -238,7 +238,7 @@ impl std::fmt::Debug for Pattern {
                 let res = f.write_str(printable);
                 unsafe {
                     ffi_dispatch!(
-                        feature = "fontconfig-dlopen",
+                        feature = "fontconfig_dlopen",
                         LIB,
                         FcStrFree,
                         unparsed.as_ptr()
@@ -287,7 +287,7 @@ impl Drop for FontSet<'_> {
         if self.ownership == Ownership::Application {
             unsafe {
                 ffi_dispatch!(
-                    feature = "fontconfig-dlopen",
+                    feature = "fontconfig_dlopen",
                     LIB,
                     FcFontSetDestroy,
                     self.inner.as_ptr()
@@ -332,7 +332,7 @@ struct LangSet {
 impl LangSet {
     fn new() -> Option<Self> {
         let inner = NonNull::new(unsafe {
-            ffi_dispatch!(feature = "fontconfig-dlopen", LIB, FcLangSetCreate,)
+            ffi_dispatch!(feature = "fontconfig_dlopen", LIB, FcLangSetCreate,)
         })?;
         Some(Self { inner })
     }
@@ -340,7 +340,7 @@ impl LangSet {
     fn add(&mut self, lang: &CStr) -> bool {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcLangSetAdd,
                 self.inner.as_ptr(),
@@ -354,7 +354,7 @@ impl Drop for LangSet {
     fn drop(&mut self) {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcLangSetDestroy,
                 self.inner.as_ptr()
@@ -368,7 +368,7 @@ impl Clone for LangSet {
         Self {
             inner: unsafe {
                 NonNull::new(ffi_dispatch!(
-                    feature = "fontconfig-dlopen",
+                    feature = "fontconfig_dlopen",
                     LIB,
                     FcLangSetCopy,
                     self.inner.as_ptr()
@@ -386,7 +386,7 @@ struct CharSet {
 impl CharSet {
     fn new() -> Option<Self> {
         let inner = NonNull::new(unsafe {
-            ffi_dispatch!(feature = "fontconfig-dlopen", LIB, FcCharSetCreate,)
+            ffi_dispatch!(feature = "fontconfig_dlopen", LIB, FcCharSetCreate,)
         })?;
         Some(Self { inner })
     }
@@ -394,7 +394,7 @@ impl CharSet {
     fn add(&mut self, c: char) -> bool {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcCharSetAddChar,
                 self.inner.as_ptr(),
@@ -408,7 +408,7 @@ impl Drop for CharSet {
     fn drop(&mut self) {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcCharSetDestroy,
                 self.inner.as_ptr()
@@ -422,7 +422,7 @@ impl Clone for CharSet {
         Self {
             inner: unsafe {
                 NonNull::new(ffi_dispatch!(
-                    feature = "fontconfig-dlopen",
+                    feature = "fontconfig_dlopen",
                     LIB,
                     FcCharSetCopy,
                     self.inner.as_ptr()
@@ -444,7 +444,7 @@ impl Config {
         if ownership == Ownership::Fontconfig {
             unsafe {
                 ffi_dispatch!(
-                    feature = "fontconfig-dlopen",
+                    feature = "fontconfig_dlopen",
                     LIB,
                     FcConfigReference,
                     inner.as_ptr()
@@ -457,7 +457,7 @@ impl Config {
     fn substitute(&self, pattern: &mut Pattern, kind: FcMatchKind) {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcConfigSubstitute,
                 self.inner.as_ptr(),
@@ -477,7 +477,7 @@ impl Config {
         let font_set = unsafe {
             FontSet::from_raw(
                 ffi_dispatch!(
-                    feature = "fontconfig-dlopen",
+                    feature = "fontconfig_dlopen",
                     LIB,
                     FcFontSort,
                     self.inner.as_ptr(),
@@ -502,7 +502,7 @@ impl Config {
         let pattern = unsafe {
             Pattern::from_raw(
                 ffi_dispatch!(
-                    feature = "fontconfig-dlopen",
+                    feature = "fontconfig_dlopen",
                     LIB,
                     FcFontMatch,
                     self.inner.as_ptr(),
@@ -524,7 +524,7 @@ impl Config {
         unsafe {
             Pattern::from_raw(
                 ffi_dispatch!(
-                    feature = "fontconfig-dlopen",
+                    feature = "fontconfig_dlopen",
                     LIB,
                     FcFontRenderPrepare,
                     self.inner.as_ptr(),
@@ -541,7 +541,7 @@ impl Clone for Config {
     fn clone(&self) -> Self {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcConfigReference,
                 self.inner.as_ptr()
@@ -555,7 +555,7 @@ impl Drop for Config {
     fn drop(&mut self) {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcConfigDestroy,
                 self.inner.as_ptr()
@@ -606,21 +606,21 @@ impl SystemFonts {
         // return a `SystemFonts` with no `config`. All our methods will return
         // `None` and shouldn't attempt any FFI calls because the first thing we
         // do is check for `config`.
-        #[cfg(feature = "fontconfig-dlopen")]
+        #[cfg(feature = "fontconfig_dlopen")]
         if LIB_RESULT.is_err() {
             return Self::default();
         }
 
         // Initialize the config
         let config =
-            unsafe { ffi_dispatch!(feature = "fontconfig-dlopen", LIB, FcInitLoadConfig,) };
+            unsafe { ffi_dispatch!(feature = "fontconfig_dlopen", LIB, FcInitLoadConfig,) };
         // fontconfig returns a new config object each time we call FcInitLoadConfig
         let Some(config) = (unsafe { Config::from_raw(config, Ownership::Application) }) else {
             return Self::default();
         };
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcConfigBuildFonts,
                 config.inner.as_ptr()
@@ -641,7 +641,7 @@ impl SystemFonts {
         let Some(font_set) = (unsafe {
             FontSet::from_raw(
                 ffi_dispatch!(
-                    feature = "fontconfig-dlopen",
+                    feature = "fontconfig_dlopen",
                     LIB,
                     FcConfigGetFonts,
                     config.inner.as_ptr(),
