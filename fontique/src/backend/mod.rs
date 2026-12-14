@@ -3,66 +3,18 @@
 
 //! System backends.
 
-#[cfg(all(feature = "system", target_os = "windows"))]
-#[path = "dwrite.rs"]
+#[cfg(feature = "system")]
+#[path = "catalog.rs"]
 mod system;
 
-#[cfg(all(feature = "system", target_vendor = "apple"))]
-#[path = "coretext.rs"]
-mod system;
-
-// OpenHarmony reports `target_os = "linux"` but ships no Fontconfig library.
-#[cfg(all(
-    feature = "system",
-    any(
-        target_os = "linux",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd",
-        target_os = "dragonfly"
-    ),
-    not(target_env = "ohos")
-))]
-#[path = "fontconfig.rs"]
-mod system;
-
-#[cfg(all(feature = "system", target_os = "android"))]
-#[path = "android.rs"]
-mod system;
-
-#[allow(unused_imports)]
-use super::{
-    FallbackKey, FamilyId, FamilyInfo, FontInfo, GenericFamily, Language, Script, ScriptExt,
-    SourceInfo,
-    family_name::{FamilyName, FamilyNameMap},
-    generic::GenericFamilyMap,
-    scan,
-};
-
-#[cfg(feature = "std")]
-#[allow(unused_imports)]
-use super::source::SourcePathMap;
+#[cfg(feature = "system")]
+use super::{FallbackKey, FamilyId, FamilyInfo, FontInfo, GenericFamily, source::SourcePathMap};
+use super::{family_name::FamilyNameMap, generic::GenericFamilyMap};
 
 pub(crate) use system::SystemFonts;
 
-// Dummy system font backend for targets like wasm32-unknown-unknown
-#[cfg(any(
-    not(feature = "system"),
-    target_env = "ohos",
-    not(any(
-        target_os = "windows",
-        target_os = "linux",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd",
-        target_os = "dragonfly",
-        target_os = "android",
-        target_vendor = "apple"
-    ))
-))]
+#[cfg(not(feature = "system"))]
 mod system {
-    #[cfg(feature = "system")]
-    use super::{FallbackKey, FamilyId, FamilyInfo};
     use super::{FamilyNameMap, GenericFamilyMap};
     use alloc::sync::Arc;
 
@@ -75,16 +27,6 @@ mod system {
     impl SystemFonts {
         pub(crate) fn new() -> Self {
             Self::default()
-        }
-
-        #[cfg(feature = "system")]
-        pub(crate) fn family(&mut self, _id: FamilyId) -> Option<FamilyInfo> {
-            None
-        }
-
-        #[cfg(feature = "system")]
-        pub(crate) fn fallback(&mut self, _key: impl Into<FallbackKey>) -> Option<FamilyId> {
-            None
         }
     }
 }

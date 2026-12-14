@@ -1,6 +1,8 @@
 // Copyright 2025 the Parley Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+#![allow(unsafe_code, reason = "Fontconfig bindings require unsafe FFI calls.")]
+
 use core::{
     ffi::{CStr, c_char},
     marker::PhantomData,
@@ -9,12 +11,13 @@ use core::{
 use std::{
     borrow::Cow,
     ffi::{CString, OsStr},
+    io,
     os::unix::ffi::OsStrExt,
-    path::Path,
-    sync::Arc,
+    path::PathBuf,
+    sync::{Mutex, PoisonError},
 };
 
-#[cfg(feature = "fontconfig-dlopen")]
+#[cfg(feature = "fontconfig_dlopen")]
 use fontconfig_sys::statics::{LIB, LIB_RESULT};
 use fontconfig_sys::{
     FcChar8, FcCharSet, FcConfig, FcFontSet, FcLangSet, FcMatchKind, FcMatchPattern, FcPattern,
@@ -23,7 +26,7 @@ use fontconfig_sys::{
     constants::{FC_CHARSET, FC_FAMILY, FC_FILE, FC_INDEX, FC_LANG, FC_SLANT, FC_WEIGHT, FC_WIDTH},
     ffi_dispatch,
 };
-#[cfg(not(feature = "fontconfig-dlopen"))]
+#[cfg(not(feature = "fontconfig_dlopen"))]
 use fontconfig_sys::{
     FcCharSetAddChar, FcCharSetCopy, FcCharSetCreate, FcCharSetDestroy, FcConfigBuildFonts,
     FcConfigDestroy, FcConfigGetFonts, FcConfigReference, FcConfigSubstitute, FcFontMatch,
@@ -34,15 +37,14 @@ use fontconfig_sys::{
 };
 
 use hashbrown::{HashMap, HashSet, hash_map::Entry};
-use smallvec::SmallVec;
 
+use super::{DiscoveredFamilies, DiscoveredFamily, Discovery};
 use crate::{
-    FallbackKey, FamilyId, FamilyInfo, FontInfo, FontStyle, FontWeight, FontWidth,
-    FromFontconfig as _, GenericFamily, Script, ScriptExt,
-    family_name::{FamilyName, FamilyNameMap},
-    generic::GenericFamilyMap,
-    source::SourcePathMap,
+    Face, FaceAttributes, FamilyIndex, GenericFamily, Language, Script, SystemFonts, script,
 };
+use attributes::{style_from_fontconfig, weight_from_fontconfig, width_from_fontconfig};
+
+mod attributes;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum MatchErr {
@@ -55,7 +57,6 @@ enum MatchErr {
 
 impl MatchErr {
     fn from_raw(raw: FcResult) -> Self {
-        #[allow(non_upper_case_globals)]
         match raw {
             FcResultNoMatch => Self::NoMatch,
             FcResultTypeMismatch => Self::TypeMismatch,
@@ -88,7 +89,7 @@ impl Pattern {
     fn new() -> Option<Self> {
         Some(unsafe {
             Self::from_raw(
-                ffi_dispatch!(feature = "fontconfig-dlopen", LIB, FcPatternCreate,),
+                ffi_dispatch!(feature = "fontconfig_dlopen", LIB, FcPatternCreate,),
                 Ownership::Application,
             )?
         })
@@ -96,11 +97,11 @@ impl Pattern {
 
     unsafe fn from_raw(raw: *mut FcPattern, ownership: Ownership) -> Option<Self> {
         let inner = NonNull::new(raw)?;
-        // Don't free this object when we are dropped.
+        // Retain Fontconfig-owned object.
         if ownership == Ownership::Fontconfig {
             unsafe {
                 ffi_dispatch!(
-                    feature = "fontconfig-dlopen",
+                    feature = "fontconfig_dlopen",
                     LIB,
                     FcPatternReference,
                     inner.as_ptr()
@@ -114,7 +115,7 @@ impl Pattern {
         // All objects passed to FcPatternAddWhatever are cloned.
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcPatternAddString,
                 self.inner.as_ptr(),
@@ -127,7 +128,7 @@ impl Pattern {
     fn add_charset(&mut self, object: &CStr, s: &CharSet) -> bool {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcPatternAddCharSet,
                 self.inner.as_ptr(),
@@ -140,7 +141,7 @@ impl Pattern {
     fn add_langset(&mut self, object: &CStr, s: &LangSet) -> bool {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcPatternAddLangSet,
                 self.inner.as_ptr(),
@@ -158,7 +159,7 @@ impl Pattern {
         let mut dest: *mut FcChar8 = std::ptr::null_mut();
         let result = unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcPatternGetString,
                 self.inner.as_ptr(),
@@ -171,6 +172,7 @@ impl Pattern {
             return Err(MatchErr::from_raw(result));
         }
         let dest = NonNull::new(dest).ok_or(MatchErr::Other)?;
+        // SAFETY: Borrowed from `self`; pattern is not mutated while borrowed.
         Ok(unsafe { CStr::from_ptr(dest.as_ptr() as *const _) })
     }
 
@@ -178,7 +180,7 @@ impl Pattern {
         let mut dest = 0;
         let result = unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcPatternGetInteger,
                 self.inner.as_ptr(),
@@ -198,7 +200,7 @@ impl Clone for Pattern {
     fn clone(&self) -> Self {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcPatternReference,
                 self.inner.as_ptr()
@@ -212,7 +214,7 @@ impl Drop for Pattern {
     fn drop(&mut self) {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcPatternDestroy,
                 self.inner.as_ptr()
@@ -225,7 +227,7 @@ impl std::fmt::Debug for Pattern {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match NonNull::new(unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcNameUnparse,
                 self.inner.as_ptr()
@@ -238,7 +240,7 @@ impl std::fmt::Debug for Pattern {
                 let res = f.write_str(printable);
                 unsafe {
                     ffi_dispatch!(
-                        feature = "fontconfig-dlopen",
+                        feature = "fontconfig_dlopen",
                         LIB,
                         FcStrFree,
                         unparsed.as_ptr()
@@ -246,7 +248,7 @@ impl std::fmt::Debug for Pattern {
                 };
                 res
             }
-            None => f.debug_struct("Pattern").finish(),
+            None => f.debug_struct("Pattern").finish_non_exhaustive(),
         }
     }
 }
@@ -265,6 +267,7 @@ struct FontSet<'a> {
 }
 
 impl FontSet<'_> {
+    // Fontconfig-owned `raw` is borrowed and must outlive the returned `FontSet`.
     unsafe fn from_raw(raw: *mut FcFontSet, ownership: Ownership) -> Option<Self> {
         let inner = NonNull::new(raw)?;
         Some(Self {
@@ -287,7 +290,7 @@ impl Drop for FontSet<'_> {
         if self.ownership == Ownership::Application {
             unsafe {
                 ffi_dispatch!(
-                    feature = "fontconfig-dlopen",
+                    feature = "fontconfig_dlopen",
                     LIB,
                     FcFontSetDestroy,
                     self.inner.as_ptr()
@@ -321,7 +324,8 @@ impl Iterator for FontSetIter<'_> {
         let Ok(nfont) = nfont else {
             return (0, None);
         };
-        (nfont, Some(nfont))
+        let remaining = nfont.saturating_sub(self.i);
+        (remaining, Some(remaining))
     }
 }
 
@@ -332,7 +336,7 @@ struct LangSet {
 impl LangSet {
     fn new() -> Option<Self> {
         let inner = NonNull::new(unsafe {
-            ffi_dispatch!(feature = "fontconfig-dlopen", LIB, FcLangSetCreate,)
+            ffi_dispatch!(feature = "fontconfig_dlopen", LIB, FcLangSetCreate,)
         })?;
         Some(Self { inner })
     }
@@ -340,7 +344,7 @@ impl LangSet {
     fn add(&mut self, lang: &CStr) -> bool {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcLangSetAdd,
                 self.inner.as_ptr(),
@@ -354,7 +358,7 @@ impl Drop for LangSet {
     fn drop(&mut self) {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcLangSetDestroy,
                 self.inner.as_ptr()
@@ -368,7 +372,7 @@ impl Clone for LangSet {
         Self {
             inner: unsafe {
                 NonNull::new(ffi_dispatch!(
-                    feature = "fontconfig-dlopen",
+                    feature = "fontconfig_dlopen",
                     LIB,
                     FcLangSetCopy,
                     self.inner.as_ptr()
@@ -386,7 +390,7 @@ struct CharSet {
 impl CharSet {
     fn new() -> Option<Self> {
         let inner = NonNull::new(unsafe {
-            ffi_dispatch!(feature = "fontconfig-dlopen", LIB, FcCharSetCreate,)
+            ffi_dispatch!(feature = "fontconfig_dlopen", LIB, FcCharSetCreate,)
         })?;
         Some(Self { inner })
     }
@@ -394,7 +398,7 @@ impl CharSet {
     fn add(&mut self, c: char) -> bool {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcCharSetAddChar,
                 self.inner.as_ptr(),
@@ -408,7 +412,7 @@ impl Drop for CharSet {
     fn drop(&mut self) {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcCharSetDestroy,
                 self.inner.as_ptr()
@@ -422,7 +426,7 @@ impl Clone for CharSet {
         Self {
             inner: unsafe {
                 NonNull::new(ffi_dispatch!(
-                    feature = "fontconfig-dlopen",
+                    feature = "fontconfig_dlopen",
                     LIB,
                     FcCharSetCopy,
                     self.inner.as_ptr()
@@ -440,11 +444,11 @@ struct Config {
 impl Config {
     unsafe fn from_raw(raw: *mut FcConfig, ownership: Ownership) -> Option<Self> {
         let inner = NonNull::new(raw)?;
-        // Don't free this object when we are dropped.
+        // Retain Fontconfig-owned object.
         if ownership == Ownership::Fontconfig {
             unsafe {
                 ffi_dispatch!(
-                    feature = "fontconfig-dlopen",
+                    feature = "fontconfig_dlopen",
                     LIB,
                     FcConfigReference,
                     inner.as_ptr()
@@ -457,7 +461,7 @@ impl Config {
     fn substitute(&self, pattern: &mut Pattern, kind: FcMatchKind) {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcConfigSubstitute,
                 self.inner.as_ptr(),
@@ -477,7 +481,7 @@ impl Config {
         let font_set = unsafe {
             FontSet::from_raw(
                 ffi_dispatch!(
-                    feature = "fontconfig-dlopen",
+                    feature = "fontconfig_dlopen",
                     LIB,
                     FcFontSort,
                     self.inner.as_ptr(),
@@ -502,7 +506,7 @@ impl Config {
         let pattern = unsafe {
             Pattern::from_raw(
                 ffi_dispatch!(
-                    feature = "fontconfig-dlopen",
+                    feature = "fontconfig_dlopen",
                     LIB,
                     FcFontMatch,
                     self.inner.as_ptr(),
@@ -524,7 +528,7 @@ impl Config {
         unsafe {
             Pattern::from_raw(
                 ffi_dispatch!(
-                    feature = "fontconfig-dlopen",
+                    feature = "fontconfig_dlopen",
                     LIB,
                     FcFontRenderPrepare,
                     self.inner.as_ptr(),
@@ -541,7 +545,7 @@ impl Clone for Config {
     fn clone(&self) -> Self {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcConfigReference,
                 self.inner.as_ptr()
@@ -555,7 +559,7 @@ impl Drop for Config {
     fn drop(&mut self) {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcConfigDestroy,
                 self.inner.as_ptr()
@@ -573,7 +577,7 @@ impl ScriptCharSetMap {
         match self.0.entry(script) {
             Entry::Occupied(e) => e.into_mut().as_ref(),
             Entry::Vacant(e) => {
-                let Some(sample) = script.sample() else {
+                let Some(sample) = script::sample(script) else {
                     return e.insert(None).as_ref();
                 };
 
@@ -587,61 +591,57 @@ impl ScriptCharSetMap {
     }
 }
 
-/// Raw access to the collection of local system fonts.
-#[derive(Default)]
-pub(crate) struct SystemFonts {
-    pub(crate) name_map: Arc<FamilyNameMap>,
-    pub(crate) generic_families: Arc<GenericFamilyMap>,
-    source_cache: SourcePathMap,
-    family_map: HashMap<FamilyId, Option<FamilyInfo>>,
-    config: Option<Config>,
+pub(crate) struct Backend {
+    state: Mutex<FontconfigState>,
+}
+
+impl std::fmt::Debug for Backend {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("FontconfigBackend").finish_non_exhaustive()
+    }
+}
+
+struct FontconfigState {
+    config: Config,
     script_charsets: ScriptCharSetMap,
 }
 
-unsafe impl Send for SystemFonts {}
+// SAFETY: Exclusively owned and accessed only behind `Backend::state`.
+unsafe impl Send for FontconfigState {}
 
-impl SystemFonts {
-    pub(crate) fn new() -> Self {
-        // We couldn't find the fontconfig library; maybe it doesn't exist. Just
-        // return a `SystemFonts` with no `config`. All our methods will return
-        // `None` and shouldn't attempt any FFI calls because the first thing we
-        // do is check for `config`.
-        #[cfg(feature = "fontconfig-dlopen")]
-        if LIB_RESULT.is_err() {
-            return Self::default();
-        }
+pub(crate) fn discover() -> io::Result<Discovery> {
+    #[cfg(feature = "fontconfig_dlopen")]
+    if let Err(err) = &*LIB_RESULT {
+        return Err(io::Error::other(format!(
+            "failed to load fontconfig library: {err}"
+        )));
+    }
 
-        // Initialize the config
-        let config =
-            unsafe { ffi_dispatch!(feature = "fontconfig-dlopen", LIB, FcInitLoadConfig,) };
-        // fontconfig returns a new config object each time we call FcInitLoadConfig
-        let Some(config) = (unsafe { Config::from_raw(config, Ownership::Application) }) else {
-            return Self::default();
-        };
+    let raw_config =
+        unsafe { ffi_dispatch!(feature = "fontconfig_dlopen", LIB, FcInitLoadConfig,) };
+    let config = unsafe { Config::from_raw(raw_config, Ownership::Application) }
+        .ok_or_else(|| io::Error::other("failed to load fontconfig configuration"))?;
+    Discovery::from_fontconfig(config)
+}
+
+impl Discovery {
+    fn from_fontconfig(config: Config) -> io::Result<Self> {
         unsafe {
             ffi_dispatch!(
-                feature = "fontconfig-dlopen",
+                feature = "fontconfig_dlopen",
                 LIB,
                 FcConfigBuildFonts,
                 config.inner.as_ptr()
             );
         }
 
-        // Get all the fonts.
-
-        // The fontconfig docs say this "isn't threadsafe", but this seems to be
-        // related to refcounting:
-        // https://gitlab.freedesktop.org/fontconfig/fontconfig/-/commit/b5bcf61fe789e66df2de609ec246cb7e4d326180
-        // The source code for this function just calls `FcConfigGetCurrent` if
-        // none is provided (which we do, and it's atomic anyway) and then
-        // dereferences a pointer. I *think* the safety issue they're referring
-        // to is that if we destroyed this config on another thread and then
-        // tried to access what it returns, it would dereference a null pointer.
-        // But we're not doing that.
-        let Some(font_set) = (unsafe {
+        // `FcConfigGetFonts` isn't thread-safe wrt concurrent config destruction
+        // (https://gitlab.freedesktop.org/fontconfig/fontconfig/-/commit/b5bcf61fe789e66df2de609ec246cb7e4d326180),
+        // but `config` is exclusively owned here.
+        let font_set = unsafe {
             FontSet::from_raw(
                 ffi_dispatch!(
-                    feature = "fontconfig-dlopen",
+                    feature = "fontconfig_dlopen",
                     LIB,
                     FcConfigGetFonts,
                     config.inner.as_ptr(),
@@ -649,33 +649,34 @@ impl SystemFonts {
                 ),
                 Ownership::Fontconfig,
             )
-        }) else {
-            return Self::default();
-        };
+        }
+        .ok_or_else(|| io::Error::other("failed to enumerate fontconfig system fonts"))?;
 
-        // Populate the family name map.
-        let mut name_map = FamilyNameMap::default();
+        let mut families = Vec::new();
         for pattern in font_set.iter() {
-            let mut i = 0;
-
-            let mut first_name_id = None;
+            let Ok(name) = pattern.get_string(FC_FAMILY, 0) else {
+                continue;
+            };
+            let mut aliases = Vec::new();
+            let mut i = 1;
             // For fonts with more than one family name, the second one is
             // *often* (but not always) an RBIZ name.
-            while let Ok(name) = pattern.get_string(FC_FAMILY, i) {
-                if i == 0 {
-                    // First name
-                    first_name_id = Some(name_map.get_or_insert(&name).id());
-                } else if let Some(first_name_id) = first_name_id {
-                    name_map.add_alias(first_name_id, &name);
-                }
+            while let Ok(alias) = pattern.get_string(FC_FAMILY, i) {
+                aliases.push(alias.into_owned());
                 i += 1;
             }
+            families.push(DiscoveredFamily {
+                name: name.into_owned(),
+                aliases,
+            });
         }
 
         // Populate the generic family map.
-        let mut generic_families = GenericFamilyMap::default();
+        let mut generics = Vec::new();
         for (generic_family, name) in GENERIC_FAMILY_NAMES.iter().copied() {
-            let mut pattern = Pattern::new().unwrap();
+            let Some(mut pattern) = Pattern::new() else {
+                continue;
+            };
             pattern.add_string(FC_FAMILY, name);
             // TODO: do we need FcConfigSetDefaultSubstitute?
 
@@ -695,61 +696,88 @@ impl SystemFonts {
             // list.
             let mut added_families = HashSet::new();
 
-            generic_families.append(
-                generic_family,
-                font_set.iter().filter_map(|font| {
-                    // Not sure if FcFontRenderPrepare performs any substitutions
-                    // relevant to fallback family name matching, but it's a good
-                    // idea to call it just in case.
-                    let font = config.font_render_prepare(&pattern, &font)?;
-                    // Generic families can have more than one name, but the only
-                    // one we care about is the first one.
-                    let name = font.get_string(FC_FAMILY, 0).ok()?;
-                    let family_name = name_map.get(name.as_ref())?;
+            generics.extend(font_set.iter().filter_map(|font| {
+                // Not sure if FcFontRenderPrepare performs any substitutions
+                // relevant to fallback family name matching, but it's a good
+                // idea to call it just in case.
+                let font = config.font_render_prepare(&pattern, &font)?;
+                // Generic families can have more than one name, but the only
+                // one we care about is the first one.
+                let name = font.get_string(FC_FAMILY, 0).ok()?.into_owned();
+                if !added_families.insert(name.clone()) {
+                    return None;
+                }
+                Some((generic_family, name))
+            }));
+        }
 
-                    if !added_families.insert(family_name.id()) {
-                        return None;
-                    }
-
-                    Some(family_name.id())
+        Ok(Self {
+            families: DiscoveredFamilies::Lazy(families),
+            generics,
+            deduplicate_generics: true,
+            backend: Some(Backend {
+                state: Mutex::new(FontconfigState {
+                    config,
+                    script_charsets: ScriptCharSetMap::default(),
                 }),
-            );
-        }
+            }),
+        })
+    }
+}
 
-        Self {
-            name_map: Arc::new(name_map),
-            generic_families: Arc::new(generic_families),
-            source_cache: SourcePathMap::default(),
-            family_map: HashMap::default(),
-            config: Some(config),
-            script_charsets: ScriptCharSetMap::default(),
-        }
+impl Backend {
+    pub(crate) fn faces(&self, name: &str) -> Vec<Face> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.config.family_uncached(name).unwrap_or_default()
     }
 
-    pub(crate) fn family(&mut self, id: FamilyId) -> Option<FamilyInfo> {
-        match self.family_map.get(&id) {
-            Some(Some(family)) => return Some(family.clone()),
-            Some(None) => return None,
-            None => {}
-        }
-
-        let family = self.family_uncached(id);
-        self.family_map.insert(id, family.clone());
-        family
+    pub(crate) fn fallback(
+        &self,
+        catalog: &SystemFonts,
+        script: Script,
+        language: Option<Language>,
+    ) -> Option<FamilyIndex> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let FontconfigState {
+            config,
+            script_charsets,
+        } = &mut *state;
+        let charset = script_charsets.charset_for_script(script);
+        let name = config.match_fallback(charset, language)?;
+        drop(state);
+        catalog.family_index(&name)
     }
 
-    pub(crate) fn fallback(&mut self, key: impl Into<FallbackKey>) -> Option<FamilyId> {
-        let config = self.config.as_ref()?;
-        let key: FallbackKey = key.into();
+    pub(crate) fn fallback_for_text(
+        &self,
+        text: &str,
+        language: Option<Language>,
+    ) -> Option<String> {
+        if text.is_empty() {
+            return None;
+        }
+        let mut charset = CharSet::new()?;
+        for c in text.chars() {
+            charset.add(c);
+        }
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.config.match_fallback(Some(&charset), language)
+    }
+}
 
+impl Config {
+    fn match_fallback(
+        &self,
+        script_char_set: Option<&CharSet>,
+        language: Option<Language>,
+    ) -> Option<String> {
         let mut pattern = Pattern::new()?;
 
-        let locale_lang_set = key.locale_str().and_then(|locale| {
+        let locale_lang_set = language.as_ref().map(Language::as_str).and_then(|locale| {
             let mut lang_set = LangSet::new()?;
             lang_set.add(CString::new(locale).ok()?.as_c_str());
             Some(lang_set)
         });
-        let script_char_set = self.script_charsets.charset_for_script(key.script());
 
         if let Some(set) = locale_lang_set {
             pattern.add_langset(FC_LANG, &set);
@@ -758,30 +786,25 @@ impl SystemFonts {
             pattern.add_charset(FC_CHARSET, set);
         }
 
-        config.substitute(&mut pattern, FcMatchPattern);
+        self.substitute(&mut pattern, FcMatchPattern);
 
         // This calls FcFontRenderPrepare for us.
-        let font = config.font_match(&pattern).ok()?;
+        let font = self.font_match(&pattern).ok()?;
 
         let family_name = font.get_string(FC_FAMILY, 0).ok()?;
-        self.name_map.get(&family_name).map(FamilyName::id)
+        Some(family_name.into_owned())
     }
-}
 
-impl SystemFonts {
-    fn family_uncached(&mut self, id: FamilyId) -> Option<FamilyInfo> {
-        let config = self.config.as_ref()?;
-        let name = self.name_map.get_by_id(id).cloned()?;
-
+    fn family_uncached(&self, name: &str) -> Option<Vec<Face>> {
         // Match by family name.
         let mut pattern = Pattern::new()?;
-        pattern.add_string(FC_FAMILY, CString::new(name.name()).ok()?.as_c_str());
-        config.substitute(&mut pattern, FcMatchPattern);
+        pattern.add_string(FC_FAMILY, CString::new(name).ok()?.as_c_str());
+        self.substitute(&mut pattern, FcMatchPattern);
 
-        let fc_fonts = config.font_sort(&pattern, false).ok()?;
-        let mut font_infos = SmallVec::<[FontInfo; 4]>::new();
+        let fc_fonts = self.font_sort(&pattern, false).ok()?;
+        let mut faces = Vec::new();
         for font in fc_fonts.iter() {
-            let Some(font) = config.font_render_prepare(&pattern, &font) else {
+            let Some(font) = self.font_render_prepare(&pattern, &font) else {
                 continue;
             };
             let Ok(family_name) = font.get_string(FC_FAMILY, 0) else {
@@ -791,44 +814,36 @@ impl SystemFonts {
             // "closeness", so the good fonts should be at the top. Once we see
             // a fallback font (one that's not part of the family we explicitly
             // asked for), we can stop.
-            if family_name != name.name() {
+            if family_name != name {
                 break;
             }
 
-            if let Some(font_info) = (|| {
-                let path = font.get_c_string(FC_FILE, 0).ok()?;
-                // This part is Unix-specific. Sorry, Windows fontconfig user.
-                let path = Path::new(OsStr::from_bytes(path.to_bytes()));
-                let source_info = self.source_cache.get_or_insert(path);
+            let Ok(path) = font.get_c_string(FC_FILE, 0) else {
+                continue;
+            };
+            // This part is Unix-specific. Sorry, Windows fontconfig user.
+            let path = PathBuf::from(OsStr::from_bytes(path.to_bytes()));
 
-                let weight = font
-                    .get_int(FC_WEIGHT, 0)
-                    .map(FontWeight::from_fontconfig)
-                    .unwrap_or_default();
-                let width = font
-                    .get_int(FC_WIDTH, 0)
-                    .map(FontWidth::from_fontconfig)
-                    .unwrap_or_default();
-                let style = font
-                    .get_int(FC_SLANT, 0)
-                    .map(FontStyle::from_fontconfig)
-                    .unwrap_or_default();
-                let index = font.get_int(FC_INDEX, 0).map_or(0, |idx| idx.max(0) as u32);
+            let weight = font.get_int(FC_WEIGHT, 0).map(weight_from_fontconfig).ok();
+            let width = font.get_int(FC_WIDTH, 0).map(width_from_fontconfig).ok();
+            let style = font.get_int(FC_SLANT, 0).map(style_from_fontconfig).ok();
+            let index = font.get_int(FC_INDEX, 0).map_or(0, |idx| idx.max(0) as u32);
+            let attributes = (width.is_some() || style.is_some() || weight.is_some()).then_some(
+                FaceAttributes {
+                    width,
+                    style,
+                    weight,
+                },
+            );
 
-                let mut font_info = FontInfo::from_source(source_info, index)?;
-                // TODO(valadaptive): does this do anything anymore?
-                font_info.maybe_override_attributes(width, style, weight);
-                Some(font_info)
-            })() {
-                font_infos.push(font_info);
-            }
+            faces.push(Face {
+                path,
+                index,
+                attributes,
+            });
         }
 
-        if font_infos.is_empty() {
-            return None;
-        }
-
-        Some(FamilyInfo::new(name, font_infos))
+        Some(faces)
     }
 }
 

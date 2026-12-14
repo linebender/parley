@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "attributed_text",
     "fontique",
+    "fontique_system",
     "parlance",
     "parley",
     "parley_bench",
@@ -67,6 +68,7 @@ read-fonts = { version = "0.47.0", default-features = false }
 skrifa = { version = "0.50.0", default-features = false }
 smallvec = "1.16.2"
 swash = { version = "0.2.10", default-features = false }
+unicase = "2.10.0"
 vello_cpu = { version = "0.2.0", default-features = false, features = ["u8_pipeline"] }
 
 [workspace.lints]
