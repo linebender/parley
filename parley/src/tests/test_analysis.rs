@@ -1,13 +1,15 @@
 // Copyright 2025 the Parley Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+use super::utils::fonts::{FONT_FAMILY_LIST, create_font_context};
 use crate::{
-    FontContext, Language, LayoutContext, LineBreak, RangedBuilder, StyleProperty,
+    FontContext, FontFamily, Language, LayoutContext, LineBreak, RangedBuilder, StyleProperty,
     WhiteSpaceCollapse, WordBreak,
 };
-use alloc::{vec, vec::Vec};
+use alloc::{string::String, vec, vec::Vec};
 use fontique::FontWeight;
-use icu_properties::props::Script;
+use icu_properties::CodePointSetData;
+use icu_properties::props::{DefaultIgnorableCodePoint, Script};
 
 /// Whether we have complex script dictionaries compiled-in, which ICU4X then uses for segmentation.
 const HAS_DICTIONARIES: bool = cfg!(feature = "complex-scripts");
@@ -83,15 +85,15 @@ impl TestContext {
         self
     }
 
-    fn expect_contributes_to_shaping_list(self, expected: Vec<bool>) -> Self {
+    fn expect_requires_font_coverage_list(self, expected: Vec<bool>) -> Self {
         let actual: Vec<_> = self
             .layout_context
             .analysis
             .char_info()
             .iter()
-            .map(|info| info.contributes_to_shaping())
+            .map(|info| info.requires_font_coverage())
             .collect();
-        assert_eq!(actual, expected, "Contributes to shaping list mismatch");
+        assert_eq!(actual, expected, "`requires_font_coverage` list mismatch");
         self
     }
 
@@ -213,7 +215,7 @@ fn test_latin_mixed_keep_all_last() {
     .expect_bidi_embed_level_list(&[])
     .expect_script_list(vec![Script::Latin, Script::Latin])
     .expect_is_control_list(vec![false, false])
-    .expect_contributes_to_shaping_list(vec![true, true])
+    .expect_requires_font_coverage_list(vec![true, true])
     .expect_force_normalize_list(vec![false, false]);
 }
 
@@ -241,7 +243,7 @@ fn test_mandatory_break_in_text() {
         .expect_is_control_list(vec![
             false, false, false, false, false, false, false, true, false,
         ])
-        .expect_contributes_to_shaping_list(vec![
+        .expect_requires_font_coverage_list(vec![
             true, true, true, true, true, true, true, false, true,
         ])
         .expect_force_normalize_list(vec![
@@ -254,7 +256,7 @@ fn test_line_separator_is_hard_break() {
     verify_analysis("A\u{2028}B", |_| {})
         .expect_soft_wrap_opportunity_list(vec![false, false, false])
         .expect_word_boundary_list(vec![true, true, true])
-        .expect_contributes_to_shaping_list(vec![true, false, true]);
+        .expect_requires_font_coverage_list(vec![true, false, true]);
 }
 
 #[test]
@@ -262,7 +264,39 @@ fn test_paragraph_separator_is_hard_break() {
     verify_analysis("A\u{2029}B", |_| {})
         .expect_soft_wrap_opportunity_list(vec![false, false, false])
         .expect_word_boundary_list(vec![true, true, true])
-        .expect_contributes_to_shaping_list(vec![true, false, true]);
+        .expect_requires_font_coverage_list(vec![true, false, true]);
+}
+
+/// A font lacking a default ignorable character draws it as `.notdef` exactly when we've classified
+/// the character as requiring font coverage. Otherwise it's hidden by `harfrust`.
+#[test]
+fn test_shaper_hides_default_ignorables_not_requiring_font_coverage() {
+    let text: String = CodePointSetData::new::<DefaultIgnorableCodePoint>()
+        .iter_ranges()
+        .flatten()
+        .filter_map(char::from_u32)
+        // Zero-width space after each character puts every character in its own grapheme.
+        .flat_map(|ch| [ch, '\u{200B}'])
+        .collect();
+
+    let mut fcx = create_font_context();
+    let mut lcx: LayoutContext = LayoutContext::new();
+    let mut builder = lcx.ranged_builder(&mut fcx, &text, 1., false);
+    builder.push_default(FontFamily::from(FONT_FAMILY_LIST));
+    let mut layout = builder.build(&text);
+    layout.break_all_lines(None);
+
+    let mut requires_coverage = vec![false; text.len()];
+    for ((byte, _), info) in text.char_indices().zip(lcx.analysis.char_info()) {
+        requires_coverage[byte] = info.requires_font_coverage();
+    }
+    let runs = layout.lines().flat_map(|line| line.runs());
+    for cluster in runs.flat_map(|run| run.clusters()) {
+        let range = cluster.text_range();
+        let is_notdef = cluster.glyphs().any(|glyph| glyph.id == 0);
+        let requires_coverage = requires_coverage[range.clone()].contains(&true);
+        assert_eq!(is_notdef, requires_coverage, "{:?}", &text[range]);
+    }
 }
 
 /// A complex-script run directly followed by a mandatory break character must not get a soft
@@ -332,7 +366,7 @@ fn test_blank() {
         .expect_bidi_embed_level_list(&[])
         .expect_script_list(vec![])
         .expect_is_control_list(vec![])
-        .expect_contributes_to_shaping_list(vec![])
+        .expect_requires_font_coverage_list(vec![])
         .expect_force_normalize_list(vec![]);
 }
 
@@ -447,7 +481,7 @@ fn test_multi_char_grapheme() {
             Script::Latin,
         ])
         .expect_is_control_list(vec![false, false, false, false, false, false])
-        .expect_contributes_to_shaping_list(vec![true, true, true, true, true, true])
+        .expect_requires_font_coverage_list(vec![true, true, true, true, true, true])
         .expect_force_normalize_list(vec![false, false, false, true, false, false])
         .expect_grapheme_start_list(vec![true, true, true, false, true, true]);
 }
@@ -711,7 +745,7 @@ fn test_multi_char_grapheme_mixed_break_all() {
         Script::Latin,
     ])
     .expect_is_control_list(vec![false, false, false, false, false, false])
-    .expect_contributes_to_shaping_list(vec![true, true, true, true, true, true])
+    .expect_requires_font_coverage_list(vec![true, true, true, true, true, true])
     .expect_force_normalize_list(vec![false, false, false, true, false, false]);
 }
 
@@ -813,7 +847,7 @@ fn test_multi_char_grapheme_mixed_break_and_keep_all() {
         Script::Latin,
     ])
     .expect_is_control_list(vec![false, false, false, false, false, false])
-    .expect_contributes_to_shaping_list(vec![true, true, true, true, true, true])
+    .expect_requires_font_coverage_list(vec![true, true, true, true, true, true])
     .expect_force_normalize_list(vec![false, false, false, true, false, false]);
 }
 
@@ -838,7 +872,7 @@ fn test_multi_char_grapheme_mixed_keep_all() {
         Script::Latin,
     ])
     .expect_is_control_list(vec![false, false, false, false, false, false])
-    .expect_contributes_to_shaping_list(vec![true, true, true, true, true, true])
+    .expect_requires_font_coverage_list(vec![true, true, true, true, true, true])
     .expect_force_normalize_list(vec![false, false, false, true, false, false]);
 }
 
@@ -886,7 +920,7 @@ fn test_multi_paragraph_bidi() {
             false, false, false, false, false, false, false, false, false, false, false, false,
             true, false, false, false, false, false, false, false, false, false, false, false,
         ])
-        .expect_contributes_to_shaping_list(vec![
+        .expect_requires_font_coverage_list(vec![
             true, true, true, true, true, true, true, true, true, true, true, true, false, true,
             true, true, true, true, true, true, true, true, true, true,
         ]);
@@ -925,7 +959,7 @@ fn test_rtl_paragraph_with_non_authoritative_logical_first_char_two_paragraphs()
         .expect_is_control_list(vec![
             false, false, false, false, false, true, false, false, false, false, false,
         ])
-        .expect_contributes_to_shaping_list(vec![
+        .expect_requires_font_coverage_list(vec![
             true, true, true, true, true, false, true, true, true, true, true,
         ])
         .expect_force_normalize_list(vec![
@@ -967,7 +1001,7 @@ fn test_rtl_paragraph_with_non_authoritative_logical_first_character() {
             Script::Common,
         ])
         .expect_is_control_list(vec![false, false, false, false, false])
-        .expect_contributes_to_shaping_list(vec![true, true, true, true, true])
+        .expect_requires_font_coverage_list(vec![true, true, true, true, true])
         .expect_force_normalize_list(vec![false, false, false, true, false]);
 }
 
