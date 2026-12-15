@@ -216,6 +216,8 @@ pub(crate) struct LayoutData<B: Brush> {
     pub(crate) base_level: BidiLevel,
     /// The text of the layout
     pub(crate) text: String,
+    /// Whether the text contains a soft hyphen (U+00AD)
+    pub(crate) has_soft_hyphen: bool,
 
     // Output of style resolution (input to line breaking)
     pub(crate) styles: Vec<Style<B>>,
@@ -271,6 +273,7 @@ impl<B: Brush> Default for LayoutData<B> {
             quantize: true,
             base_level: BidiLevel::new(0),
             text: String::new(),
+            has_soft_hyphen: false,
             width: 0.,
             full_width: 0.,
             height: 0.,
@@ -301,6 +304,7 @@ impl<B: Brush> LayoutData<B> {
         self.quantize = true;
         self.base_level = BidiLevel::new(0);
         self.text.clear();
+        self.has_soft_hyphen = false;
         self.width = 0.;
         self.full_width = 0.;
         self.height = 0.;

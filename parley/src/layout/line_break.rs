@@ -1330,7 +1330,13 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                     reshaped_start(&mut self.reshaper, &data.text, &data.shaped_text, start);
                 (slice.unwrap(), None)
             } else {
-                (slice, Some(&mut self.reshaper))
+                (
+                    slice,
+                    self.layout
+                        .data
+                        .has_soft_hyphen
+                        .then_some(&mut self.reshaper),
+                )
             };
 
             // Iterate over the remaining shaped clusters in the run.
@@ -1889,6 +1895,8 @@ impl<B: Brush> Drop for BreakLines<'_, B> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn soft_hyphen_edit(
     text: &str,
     shaped_text: &ShapedText,
@@ -1916,6 +1924,8 @@ fn soft_hyphen_edit(
 
 /// Whether a line of advance `line_x` broken at `line_end_char` still fits once a soft hyphen there
 /// becomes visible.
+#[cold]
+#[inline(never)]
 fn soft_hyphen_break_fits(
     text: &str,
     shaped_text: &ShapedText,
@@ -1944,10 +1954,10 @@ fn commit_line<B: Brush>(
     let shaped_clusters = shaped_text.shaped_clusters();
 
     let end_edit = match break_reason {
-        BreakReason::Regular | BreakReason::Emergency => {
+        BreakReason::Regular | BreakReason::Emergency if layout.data.has_soft_hyphen => {
             soft_hyphen_edit(&layout.data.text, shaped_text, reshaper, state.chars.end)
         }
-        BreakReason::Explicit | BreakReason::None => None,
+        _ => None,
     };
     // Reshape the line if its edges fell at positions that are unsafe to break at, or if its end
     // is edited.
