@@ -70,3 +70,24 @@ fn text_spacing_trim_and_style_features() {
     env.with_name("halt_off_subrange")
         .check_layout_snapshot(&layout);
 }
+
+#[test]
+fn text_spacing_trim_close_open() {
+    let mut env = TestEnv::new(test_name!(), None);
+    let text = "」「";
+    for (close, open, name) in [
+        (20., 40., "smaller_close"),
+        (40., 40., "equal"),
+        (40., 20., "smaller_open"),
+    ] {
+        let mut builder = env.ranged_builder(text);
+        builder.push_default(FontFamily::Source("'Noto Sans CJK SC'".into()));
+        builder.push_default(TRIM_ADJACENT);
+        builder.push_default(StyleProperty::FontSize(close));
+        builder.push(StyleProperty::FontSize(open), '」'.len_utf8()..);
+        let mut layout = builder.build(text);
+        layout.break_all_lines(Some(80.));
+        env.with_name(name)
+            .check_cluster_snapshot(&layout, text, 12.);
+    }
+}
