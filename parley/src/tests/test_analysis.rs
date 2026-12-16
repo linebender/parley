@@ -1,15 +1,13 @@
 // Copyright 2025 the Parley Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use super::utils::fonts::{FONT_FAMILY_LIST, create_font_context};
 use crate::{
-    FontContext, FontFamily, Language, LayoutContext, LineBreak, RangedBuilder, StyleProperty,
+    FontContext, Language, LayoutContext, LineBreak, RangedBuilder, StyleProperty,
     WhiteSpaceCollapse, WordBreak,
 };
-use alloc::{string::String, vec, vec::Vec};
+use alloc::{vec, vec::Vec};
 use fontique::FontWeight;
-use icu_properties::CodePointSetData;
-use icu_properties::props::{DefaultIgnorableCodePoint, Script};
+use icu_properties::props::Script;
 
 /// Whether we have complex script dictionaries compiled-in, which ICU4X then uses for segmentation.
 const HAS_DICTIONARIES: bool = cfg!(feature = "complex-scripts");
@@ -265,38 +263,6 @@ fn test_paragraph_separator_is_hard_break() {
         .expect_soft_wrap_opportunity_list(vec![false, false, false])
         .expect_word_boundary_list(vec![true, true, true])
         .expect_requires_font_coverage_list(vec![true, false, true]);
-}
-
-/// A font lacking a default ignorable character draws it as `.notdef` exactly when we've classified
-/// the character as requiring font coverage. Otherwise it's hidden by `harfrust`.
-#[test]
-fn test_shaper_hides_default_ignorables_not_requiring_font_coverage() {
-    let text: String = CodePointSetData::new::<DefaultIgnorableCodePoint>()
-        .iter_ranges()
-        .flatten()
-        .filter_map(char::from_u32)
-        // Zero-width space after each character puts every character in its own grapheme.
-        .flat_map(|ch| [ch, '\u{200B}'])
-        .collect();
-
-    let mut fcx = create_font_context();
-    let mut lcx: LayoutContext = LayoutContext::new();
-    let mut builder = lcx.ranged_builder(&mut fcx, &text, 1., false);
-    builder.push_default(FontFamily::from(FONT_FAMILY_LIST));
-    let mut layout = builder.build(&text);
-    layout.break_all_lines(None);
-
-    let mut requires_coverage = vec![false; text.len()];
-    for ((byte, _), info) in text.char_indices().zip(lcx.analysis.char_info()) {
-        requires_coverage[byte] = info.requires_font_coverage();
-    }
-    let runs = layout.lines().flat_map(|line| line.runs());
-    for cluster in runs.flat_map(|run| run.clusters()) {
-        let range = cluster.text_range();
-        let is_notdef = cluster.glyphs().any(|glyph| glyph.id == 0);
-        let requires_coverage = requires_coverage[range.clone()].contains(&true);
-        assert_eq!(is_notdef, requires_coverage, "{:?}", &text[range]);
-    }
 }
 
 /// A complex-script run directly followed by a mandatory break character must not get a soft

@@ -633,14 +633,17 @@ fn process_shaped_clusters<'a>(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use alloc::{sync::Arc, vec, vec::Vec};
+    use alloc::{string::String, sync::Arc, vec, vec::Vec};
 
+    use icu_properties::{CodePointSetData, props::DefaultIgnorableCodePoint};
     use linebender_resource_handle::{Blob, FontData};
     use parlance::Synthesis;
+    use parley_data::Properties;
 
     use crate::{
         Analysis, AnalysisOptions, Analyzer, FontInstance, FontInstanceRef, FontSelector,
         RangedFeature, ShapeOptions, Shaper,
+        analysis::requires_font_coverage,
         itemize::{Segment, TextRange},
         shape::CharCluster,
     };
@@ -819,6 +822,35 @@ pub(crate) mod tests {
         assert_eq!(clusters[0].glyph_len(), 0);
         assert_eq!(clusters[0].advance, 0.);
         assert_eq!(clusters[0].chars_range(), 1..2);
+    }
+
+    /// A font lacking a default ignorable character draws it as `.notdef` exactly when we've
+    /// classified the character as requiring font coverage. Otherwise it's hidden by `HarfRust`.
+    #[test]
+    fn default_ignorables_are_hidden_unless_requiring_font_coverage() {
+        let text: String = CodePointSetData::new::<DefaultIgnorableCodePoint>()
+            .iter_ranges()
+            .flatten()
+            .filter_map(char::from_u32)
+            // Zero-width space after each character puts every character in its own grapheme.
+            .flat_map(|ch| [ch, '\u{200B}'])
+            .collect();
+        let chars: Vec<char> = text.chars().collect();
+
+        let shaped = shape_with_font(&text, ROBOTO);
+        for run_index in 0..shaped.runs().len() as u32 {
+            let run = shaped.run_slice(run_index);
+            for cluster_index in run.shaped_clusters_range() {
+                let chars_range = shaped.shaped_clusters()[cluster_index as usize].chars_range();
+                let chars = &chars[chars_range.start as usize..chars_range.end as usize];
+                let mut glyphs = run.shaped_cluster_glyphs(cluster_index);
+                let is_notdef = glyphs.any(|glyph| glyph.id == 0);
+                let requires_coverage = chars
+                    .iter()
+                    .any(|&ch| requires_font_coverage(ch, Properties::get(ch)));
+                assert_eq!(is_notdef, requires_coverage, "{chars:?}");
+            }
+        }
     }
 
     /// [U+0600 U+0623 U+064F] is a single grapheme, but U+0600 has bidi class AN while the
