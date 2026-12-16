@@ -241,8 +241,7 @@ impl Collection {
 
     /// Unregisters the font with the given identifier.
     ///
-    /// Returns `true` if the font was removed from its family, `false` otherwise. System fonts
-    /// can't be removed.
+    /// Returns `true` if the font was removed, `false` otherwise. System fonts can't be removed.
     pub fn unregister_font(&mut self, id: FontId) -> bool {
         self.inner.unregister_font(id)
     }
@@ -576,7 +575,7 @@ impl Inner {
 
     /// Unregisters the font with the given identifier.
     ///
-    /// Returns `true` if the font was removed from its family, `false` otherwise.
+    /// Returns `true` if the font was removed, `false` otherwise. System fonts can't be removed.
     fn unregister_font(&mut self, id: FontId) -> bool {
         #[cfg(feature = "std")]
         if let Some(shared) = &self.shared {
