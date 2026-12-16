@@ -19,6 +19,10 @@ pub(crate) struct BidiResolver {
     bracket_pairs: Vec<(usize, usize)>,
     runs: Vec<Run>,
     indices: Vec<usize>,
+    /// Stack of open isolate initiators, matched with PDIs as in BD9. While FSIs are resolved it
+    /// holds the index of each initiator in the text, and while level runs are linked it holds the
+    /// index of the run that each initiator ends, or `usize::MAX` for one that does not end its run.
+    isolates: Vec<usize>,
     flags: u16,
 }
 
@@ -78,6 +82,7 @@ impl BidiResolver {
             return;
         }
         self.types.extend_from_slice(&self.initial_types);
+        self.resolve_first_strong_isolates();
         self.levels.resize(len, BidiLevel::new(0));
         let mut start = 0;
         while start < len {
@@ -180,31 +185,38 @@ impl BidiResolver {
         BidiLevel::new(0)
     }
 
-    fn default_level_until_pdi(types: &[BidiClass]) -> u8 {
-        let mut isolates = 0;
-        for ty in types {
-            let ty = *ty;
-            match ty {
+    /// Replaces each FSI in `types` with an RLI or LRI, following UAX #9 rule X5c.
+    ///
+    /// The direction comes from the first strong character at the FSI's own isolate depth before
+    /// its matching PDI or the end of the paragraph. An FSI without one stays an FSI, which the
+    /// later steps treat as an LRI. A single pass over the text keeps nested isolates linear.
+    fn resolve_first_strong_isolates(&mut self) {
+        self.isolates.clear();
+        for i in 0..self.initial_types.len() {
+            let t = self.initial_types[i];
+            match t {
                 BidiClass::RightToLeftIsolate
                 | BidiClass::LeftToRightIsolate
-                | BidiClass::FirstStrongIsolate => isolates += 1,
+                | BidiClass::FirstStrongIsolate => self.isolates.push(i),
                 BidiClass::PopDirectionalIsolate => {
-                    if isolates > 0 {
-                        isolates -= 1;
-                    } else {
-                        return 0;
-                    }
+                    self.isolates.pop();
                 }
-                BidiClass::ParagraphSeparator => return 0,
-                BidiClass::LeftToRight | BidiClass::RightToLeft | BidiClass::ArabicLetter
-                    if isolates == 0 =>
-                {
-                    return if ty == BidiClass::LeftToRight { 0 } else { 1 };
+                BidiClass::ParagraphSeparator => self.isolates.clear(),
+                BidiClass::LeftToRight | BidiClass::RightToLeft | BidiClass::ArabicLetter => {
+                    // Only the innermost open isolate sees this character at its own depth.
+                    if let Some(&open) = self.isolates.last()
+                        && self.types[open] == BidiClass::FirstStrongIsolate
+                    {
+                        self.types[open] = if t == BidiClass::LeftToRight {
+                            BidiClass::LeftToRightIsolate
+                        } else {
+                            BidiClass::RightToLeftIsolate
+                        };
+                    }
                 }
                 _ => {}
             }
         }
-        0
     }
 
     /// Resolves the levels of the paragraph starting at `start`, and returns the exclusive index of
@@ -222,11 +234,9 @@ impl BidiResolver {
             let tmask = mask(t);
             if tmask & EXPLICIT_MASK != 0 {
                 let is_isolate = tmask & ISOLATE_MASK != 0;
-                let is_rtl = if t == BidiClass::FirstStrongIsolate {
-                    Self::default_level_until_pdi(&self.initial_types[i + 1..]) == 1
-                } else {
-                    tmask & RTL_MASK != 0
-                };
+                // `resolve_first_strong_isolates` has already replaced each FSI whose text is right
+                // to left with an RLI.
+                let is_rtl = tmask & RTL_MASK != 0;
                 if is_isolate {
                     self.levels[i] = stack.embedding_level();
                     let os = stack.override_status();
@@ -344,9 +354,6 @@ impl BidiResolver {
             if run.start == run.end {
                 continue;
             }
-            if self.types[run.start] == BidiClass::PopDirectionalIsolate {
-                run.starts_with_pdi = true;
-            }
             let mut prev_level = self.base_level;
             for i in (paragraph.start..run.start).rev() {
                 if !is_removed_by_x9(self.types[i]) {
@@ -356,7 +363,6 @@ impl BidiResolver {
             }
             run.sos = type_from_level(prev_level.max(run.level));
             if is_isolate_initiator(self.initial_types[run.end - 1]) {
-                run.ends_with_isolate = true;
                 run.eos = type_from_level(self.base_level.max(run.level));
             } else {
                 let mut next_level = self.base_level;
@@ -369,15 +375,30 @@ impl BidiResolver {
                 run.eos = type_from_level(next_level.max(run.level));
             }
         }
+        // Per BD13, a level run ending with an isolate initiator continues with the level run
+        // containing its matching PDI. The match follows BD9 on the original classes, because a
+        // directional override has already replaced the class of a PDI in `types`.
+        self.isolates.clear();
         for i in 0..self.runs.len() {
-            if self.runs[i].ends_with_isolate {
-                let level = self.runs[i].level;
-                for j in i + 1..self.runs.len() {
-                    if self.runs[j].starts_with_pdi && self.runs[j].level == level {
-                        self.runs[i].next = Some(j);
-                        self.runs[j].in_sequence = true;
-                        break;
+            let (start, end) = (self.runs[i].start, self.runs[i].end);
+            for j in start..end {
+                match self.initial_types[j] {
+                    BidiClass::RightToLeftIsolate
+                    | BidiClass::LeftToRightIsolate
+                    | BidiClass::FirstStrongIsolate => {
+                        // Only an initiator that ends its level run links to another run.
+                        self.isolates
+                            .push(if j == end - 1 { i } else { usize::MAX });
                     }
+                    BidiClass::PopDirectionalIsolate => {
+                        if let Some(run) = self.isolates.pop()
+                            && run != usize::MAX
+                        {
+                            self.runs[run].next = Some(i);
+                            self.runs[i].in_sequence = true;
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -786,8 +807,6 @@ fn find_limit_by_mask(types: &[BidiClass], offset: usize, mask: u32) -> usize {
 #[derive(Clone)]
 struct Run {
     level: BidiLevel,
-    ends_with_isolate: bool,
-    starts_with_pdi: bool,
     sos: BidiClass,
     eos: BidiClass,
     start: usize,
@@ -800,8 +819,6 @@ impl Run {
     fn new(level: BidiLevel, start: usize, end: usize) -> Self {
         Self {
             level,
-            ends_with_isolate: false,
-            starts_with_pdi: false,
             sos: BidiClass::OtherNeutral,
             eos: BidiClass::OtherNeutral,
             start,
@@ -928,4 +945,80 @@ const fn mask(t: BidiClass) -> u32 {
         }
     };
     1 << bit
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+    use icu_properties::CodePointMapData;
+    use icu_properties::props::{BidiClass, BidiMirroringGlyph};
+    use parlance::BaseDirection;
+
+    use super::BidiResolver;
+
+    fn classify(text: &str) -> Vec<(char, (BidiClass, BidiMirroringGlyph))> {
+        text.chars()
+            .map(|ch| {
+                let class = CodePointMapData::<BidiClass>::new().get(ch);
+                let mirroring = CodePointMapData::<BidiMirroringGlyph>::new().get(ch);
+                (ch, (class, mirroring))
+            })
+            .collect()
+    }
+
+    fn levels(text: &str) -> Vec<u8> {
+        let mut resolver = BidiResolver::default();
+        resolver.resolve(classify(text).into_iter(), BaseDirection::Ltr);
+        resolver.levels.iter().map(|level| level.to_u8()).collect()
+    }
+
+    /// An FSI takes its direction from the first strong character at its own depth, skipping the
+    /// text of isolates nested inside it, and stops at its matching PDI or the paragraph's end.
+    #[test]
+    fn nested_first_strong_isolates() {
+        // The outer FSI sees only `a`, the inner one only `א`.
+        assert_eq!(
+            levels("\u{2068}\u{2068}א\u{2069}a\u{2069}"),
+            [0, 2, 3, 2, 2, 0]
+        );
+        assert_eq!(
+            levels("\u{2068}\u{2068}a\u{2069}א\u{2069}"),
+            [0, 1, 2, 1, 1, 0]
+        );
+        // Only the innermost FSI has strong text of its own.
+        assert_eq!(
+            levels("\u{2068}\u{2068}\u{2068}א\u{2069}\u{2069}\u{2069}"),
+            [0, 2, 4, 5, 4, 2, 0]
+        );
+        // Unterminated FSIs end with their paragraph. The `!` shows the direction that the FSI
+        // takes, because rule L1 resets the FSI itself before the paragraph separator.
+        assert_eq!(levels("\u{2068}א\n\u{2068}a"), [0, 1, 0, 0, 2]);
+        assert_eq!(levels("\u{2068}!\nא"), [0, 2, 0, 1]);
+    }
+
+    /// Inside an LRO or an RLO, the matching PDI of an LRI is classified L or R by rule X6a, but it
+    /// still continues the LRI's isolating run sequence (BD13). The unmatched PDI later in the
+    /// text starts its own sequence and takes its level from its own neighbors.
+    #[test]
+    fn isolate_in_override_links_to_matching_pdi() {
+        let text = "\u{202D}\u{2066}a\u{2069}\u{202C}\u{202A}\u{202B}א\u{202C}\u{2069}א\u{202C}";
+        assert_eq!(levels(text), [0, 2, 4, 2, 2, 2, 2, 3, 3, 3, 3, 3]);
+        let text = "\u{202E}\u{2066}a\u{2069}\u{202C}\u{202B}\u{202A}a\u{202C}\u{2069}a\u{202C}";
+        assert_eq!(levels(text), [0, 1, 2, 1, 1, 1, 1, 2, 2, 2, 2, 2]);
+    }
+
+    /// An isolate past the maximum depth overflows and matches its own PDI without changing the
+    /// level, so the valid isolate around it still continues at its own matching PDI (BD9 and
+    /// BD13). Both of them sit between right-to-left letters.
+    #[test]
+    fn overflowing_isolate_keeps_outer_isolate_matched() {
+        // The embeddings raise the level from 2 to the maximum of 125, so the inner LRI overflows.
+        let text = alloc::format!(
+            "א\u{2066}{}\u{202B}\u{2066}a\u{2069}\u{2069}א",
+            "\u{202B}\u{202A}".repeat(61)
+        );
+        let levels = levels(&text);
+        assert_eq!(levels[..2], [1, 1]);
+        assert_eq!(levels[levels.len() - 5..], [125, 126, 125, 1, 1]);
+    }
 }
