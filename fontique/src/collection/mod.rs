@@ -5,7 +5,7 @@
 
 mod query;
 
-pub use query::{Query, QueryFamily, QueryFont, QueryStatus};
+pub use query::{DeferredFont, Query, QueryCandidate, QueryFamily, QueryFont, QueryStatus};
 
 use crate::font::FontInfoOverride;
 
@@ -22,8 +22,8 @@ use super::{
     source::{SourceId, SourceInfo, SourceKind},
 };
 use crate::{AtomicCounter, CounterInt};
-use alloc::{string::String, sync::Arc, vec::Vec};
-use hashbrown::HashMap;
+use alloc::{string::String, sync::Arc, vec, vec::Vec};
+use hashbrown::{HashMap, HashSet};
 use read_fonts::types::NameId;
 #[cfg(feature = "std")]
 use std::path::Path;
@@ -66,6 +66,8 @@ impl Default for CollectionOptions {
 pub struct Collection {
     inner: Inner,
     query_state: query::QueryState,
+    /// The [`DeferredFont`]s requested by queries. See also [`Self::drain_font_requests`].
+    font_requests: HashSet<FontId>,
 }
 
 impl Collection {
@@ -82,6 +84,7 @@ impl Collection {
         Self {
             inner: Inner::new(options),
             query_state: query::QueryState::default(),
+            font_requests: HashSet::default(),
         }
     }
 
@@ -201,6 +204,23 @@ impl Collection {
         Query::new(self, source_cache)
     }
 
+    /// Registers a [`FontInfo`] in the family with the given `family_name`. The font keeps its
+    /// [`FontInfo::id`].
+    ///
+    /// This is an escape-hatch for keeping collections of several threads in sync without using
+    /// [`CollectionOptions::shared`]. Once our collection sharing has been improved this method
+    /// will likely be removed.
+    ///
+    /// Returns this collection's family identifier for the family. Returns `None` and does nothing
+    /// if a font with the same identifier is already registered.
+    ///
+    /// Like [`Self::register_fonts`], when newly registered fonts join an existing family, they are
+    /// placed before previously-registered fonts.
+    #[doc(hidden)]
+    pub fn register_font_info(&mut self, family_name: &str, font: FontInfo) -> Option<FamilyId> {
+        self.inner.register_font_info(family_name, font)
+    }
+
     /// Registers all fonts that exist in the given data.
     ///
     /// Returns a list of pairs each containing the family identifier and fonts
@@ -222,27 +242,61 @@ impl Collection {
         self.inner.register_fonts(data, info_override)
     }
 
-    /// Registers a [`FontInfo`] in the family with the given `family_name`. The font keeps its
-    /// [`FontInfo::id`].
+    /// Registers a font in the family named `family_name` whose data is not available yet.
     ///
-    /// This is an escape-hatch for keeping collections of several threads in sync without using
-    /// [`CollectionOptions::shared`]. Once our collection sharing has been improved this method
-    /// will likely be removed.
+    /// The font's data can be provided later using [`Self::supply_deferred_font`].
     ///
-    /// Returns this collection's family identifier for the family. Returns `None` and does nothing
-    /// if a font with the same identifier is already registered.
+    /// Queries yield such fonts as [`QueryCandidate::Deferred`]. The font's data can be requested
+    /// using [`DeferredFont::request`]. Fonts requested like this are yielded by the collection's
+    /// [`Self::drain_font_requests`].
     ///
-    /// Like [`Self::register_fonts`], when newly registered fonts join an existing family, they are
-    /// placed before previously-registered fonts.
-    #[doc(hidden)]
-    pub fn register_font_info(&mut self, family_name: &str, font: FontInfo) -> Option<FamilyId> {
-        self.inner.register_font_info(family_name, font)
+    /// This can be useful, for example, for fonts that are loaded over the network and/or take a
+    /// large chunk of memory and are not commonly needed, and particularly so in combination with
+    /// [`FontInfoOverride::unicode_range`].
+    ///
+    /// The font has the attributes given in `info`. The family name of `info` is ignored.
+    ///
+    /// Deferred fonts, like any font, can be removed through [`Self::unregister_font`]. This can be
+    /// useful if the font failed to load, for example.
+    pub fn register_deferred_font(
+        &mut self,
+        family_name: &str,
+        info: FontInfoOverride<'_>,
+    ) -> (FamilyId, FontId) {
+        self.inner.register_deferred_font(family_name, info)
     }
 
-    /// Unregisters the font with the given identifier.
+    /// Supplies the data of a font registered with [`Self::register_deferred_font`].
+    ///
+    /// `index` selects the font to use if `data` is a font collection, and should be 0 otherwise.
+    ///
+    /// Returns `false` if `id` is not a deferred font or if `data` has no usable font at `index`.
+    pub fn supply_deferred_font(&mut self, id: FontId, data: Blob<u8>, index: u32) -> bool {
+        let supplied = self.inner.supply_deferred_font(id, data, index);
+        if supplied {
+            self.font_requests.remove(&id);
+        }
+        supplied
+    }
+
+    /// Returns the identifiers of the [`DeferredFont`]s queries [requested](DeferredFont::request)
+    /// since the last call to this method.
+    ///
+    /// Later queries can request the same fonts again, until their data is
+    /// [supplied](Self::supply_deferred_font).
+    ///
+    /// Requests are recorded per [`Collection`] handle, also for
+    /// [shared collections](CollectionOptions::shared).
+    pub fn drain_font_requests(&mut self) -> impl Iterator<Item = FontId> + '_ {
+        self.font_requests.drain()
+    }
+
+    /// Unregisters the font with the given identifier. This can be a font registered with
+    /// [`Self::register_deferred_font`], for example because its data could not be fetched.
     ///
     /// Returns `true` if the font was removed, `false` otherwise. System fonts can't be removed.
     pub fn unregister_font(&mut self, id: FontId) -> bool {
+        self.font_requests.remove(&id);
         self.inner.unregister_font(id)
     }
 
@@ -251,6 +305,7 @@ impl Collection {
     /// and fallbacks. This will not remove any system fonts.
     pub fn clear(&mut self) {
         self.inner.clear();
+        self.font_requests.clear();
     }
 }
 
@@ -533,6 +588,23 @@ impl Inner {
         self.data.register_fonts(paths)
     }
 
+    fn register_font_info(&mut self, family_name: &str, font: FontInfo) -> Option<FamilyId> {
+        #[cfg(feature = "std")]
+        if let Some(shared) = &self.shared {
+            let result = shared
+                .data
+                .lock()
+                .unwrap()
+                .register_font_info(family_name, font);
+            shared.bump_version();
+            result
+        } else {
+            self.data.register_font_info(family_name, font)
+        }
+        #[cfg(not(feature = "std"))]
+        self.data.register_font_info(family_name, font)
+    }
+
     /// Registers all fonts that exist in the given data.
     ///
     /// Returns a list of pairs each containing the family identifier and fonts
@@ -558,21 +630,42 @@ impl Inner {
         self.data.register_fonts(data, info_override)
     }
 
-    fn register_font_info(&mut self, family_name: &str, font: FontInfo) -> Option<FamilyId> {
+    fn register_deferred_font(
+        &mut self,
+        family_name: &str,
+        info: FontInfoOverride<'_>,
+    ) -> (FamilyId, FontId) {
         #[cfg(feature = "std")]
         if let Some(shared) = &self.shared {
             let result = shared
                 .data
                 .lock()
                 .unwrap()
-                .register_font_info(family_name, font);
+                .register_deferred_font(family_name, info);
             shared.bump_version();
             result
         } else {
-            self.data.register_font_info(family_name, font)
+            self.data.register_deferred_font(family_name, info)
         }
         #[cfg(not(feature = "std"))]
-        self.data.register_font_info(family_name, font)
+        self.data.register_deferred_font(family_name, info)
+    }
+
+    fn supply_deferred_font(&mut self, id: FontId, data: Blob<u8>, index: u32) -> bool {
+        #[cfg(feature = "std")]
+        if let Some(shared) = &self.shared {
+            let result = shared
+                .data
+                .lock()
+                .unwrap()
+                .supply_deferred_font(id, data, index);
+            shared.bump_version();
+            result.is_some()
+        } else {
+            self.data.supply_deferred_font(id, data, index).is_some()
+        }
+        #[cfg(not(feature = "std"))]
+        self.data.supply_deferred_font(id, data, index).is_some()
     }
 
     /// Unregisters the font with the given identifier.
@@ -772,6 +865,36 @@ impl CommonData {
             .into_iter()
             .map(|(id, (_, fonts))| (id, fonts))
             .collect()
+    }
+
+    fn register_deferred_font(
+        &mut self,
+        family_name: &str,
+        info: FontInfoOverride<'_>,
+    ) -> (FamilyId, FontId) {
+        let font = FontInfo::deferred(&info);
+        let id = font.id();
+        let name = self.family_names.get_or_insert(family_name);
+        let family = name.id();
+        self.merge_families(&HashMap::from_iter([(family, (name, vec![font]))]));
+        (family, id)
+    }
+
+    fn supply_deferred_font(&mut self, id: FontId, data: Blob<u8>, index: u32) -> Option<()> {
+        let is_deferred = |font: &FontInfo| {
+            font.id() == id && matches!(font.source().kind(), SourceKind::Deferred)
+        };
+        for family in self.families.values_mut().flatten() {
+            let Some(position) = family.fonts().iter().position(is_deferred) else {
+                continue;
+            };
+            let mut fonts = family.fonts().to_vec();
+            fonts[position] = fonts[position].supply(data, index)?;
+            let name = self.family_names.get_by_id(family.id())?;
+            *family = FamilyInfo::new(name.clone(), fonts);
+            return Some(());
+        }
+        None
     }
 
     fn register_scanned_font(
