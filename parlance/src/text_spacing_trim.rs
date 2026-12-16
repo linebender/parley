@@ -52,17 +52,13 @@ impl TextSpacingTrim {
         adjacent: TextSpacingTrimAdjacent::Trim,
         end: TextSpacingTrimEnd::Allow,
     };
-    /// Trim adjacent punctuation and punctuation at line starts and ends (CSS `trim-both`).
-    pub const TRIM_BOTH: Self = Self {
-        always: false,
-        start: TextSpacingTrimStart::Trim,
-        adjacent: TextSpacingTrimAdjacent::Trim,
-        end: TextSpacingTrimEnd::Trim,
-    };
     /// Trim all fullwidth punctuation unconditionally (CSS `trim-all`).
     pub const TRIM_ALL: Self = Self {
         always: true,
-        ..Self::TRIM_BOTH
+        // Arbitrary, as `always` ignores these:
+        start: TextSpacingTrimStart::Trim,
+        adjacent: TextSpacingTrimAdjacent::Trim,
+        end: TextSpacingTrimEnd::Trim,
     };
 }
 
