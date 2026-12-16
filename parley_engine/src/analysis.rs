@@ -330,7 +330,7 @@ impl CharInfo {
     const REGION_INDICATOR_SHIFT: u16 = 1;
     const CONTROL_SHIFT: u16 = 2;
     const EMOJI_OR_PICTOGRAPH_SHIFT: u16 = 3;
-    const CONTRIBUTES_TO_SHAPING_SHIFT: u16 = 4;
+    const REQUIRES_FONT_COVERAGE_SHIFT: u16 = 4;
     const FORCE_NORMALIZE_SHIFT: u16 = 5;
     const GRAPHEME_START_SHIFT: u16 = 6;
     const WORD_BOUNDARY_SHIFT: u8 = 7;
@@ -347,7 +347,7 @@ impl CharInfo {
     const REGION_INDICATOR_MASK: u16 = 1 << Self::REGION_INDICATOR_SHIFT;
     const CONTROL_MASK: u16 = 1 << Self::CONTROL_SHIFT;
     const EMOJI_OR_PICTOGRAPH_MASK: u16 = 1 << Self::EMOJI_OR_PICTOGRAPH_SHIFT;
-    const CONTRIBUTES_TO_SHAPING_MASK: u16 = 1 << Self::CONTRIBUTES_TO_SHAPING_SHIFT;
+    const REQUIRES_FONT_COVERAGE_MASK: u16 = 1 << Self::REQUIRES_FONT_COVERAGE_SHIFT;
     const FORCE_NORMALIZE_MASK: u16 = 1 << Self::FORCE_NORMALIZE_SHIFT;
     const GRAPHEME_START_MASK: u16 = 1 << Self::GRAPHEME_START_SHIFT;
     const WORD_BOUNDARY_MASK: u16 = 1 << Self::WORD_BOUNDARY_SHIFT;
@@ -366,7 +366,7 @@ impl CharInfo {
         is_region_indicator: bool,
         is_control: bool,
         is_emoji_or_pictograph: bool,
-        contributes_to_shaping: bool,
+        requires_font_coverage: bool,
         force_normalize: bool,
         is_grapheme_start: bool,
         is_word_boundary: bool,
@@ -384,7 +384,7 @@ impl CharInfo {
                 | (is_region_indicator as u16) << Self::REGION_INDICATOR_SHIFT
                 | (is_control as u16) << Self::CONTROL_SHIFT
                 | (is_emoji_or_pictograph as u16) << Self::EMOJI_OR_PICTOGRAPH_SHIFT
-                | (contributes_to_shaping as u16) << Self::CONTRIBUTES_TO_SHAPING_SHIFT
+                | (requires_font_coverage as u16) << Self::REQUIRES_FONT_COVERAGE_SHIFT
                 | (force_normalize as u16) << Self::FORCE_NORMALIZE_SHIFT
                 | (is_grapheme_start as u16) << Self::GRAPHEME_START_SHIFT
                 | (is_word_boundary as u16) << Self::WORD_BOUNDARY_SHIFT
@@ -486,11 +486,14 @@ impl CharInfo {
         self.flags & Self::BIDI_RESET_AT_LINE_END_MASK != 0
     }
 
-    /// Whether this character contributes glyphs to shaping (`false` for control characters and
-    /// most format characters).
+    /// Whether this characters counts towards a font's coverage in font selection.
+    ///
+    /// This is `false` for control characters, line and paragraph separators, and most
+    /// [default ignorable][Self::is_default_ignorable] characters, which are not displayed when the
+    /// font doesn't support them.
     #[inline(always)]
-    pub fn contributes_to_shaping(self) -> bool {
-        self.flags & Self::CONTRIBUTES_TO_SHAPING_MASK != 0
+    pub fn requires_font_coverage(self) -> bool {
+        self.flags & Self::REQUIRES_FONT_COVERAGE_MASK != 0
     }
 
     /// Whether this character should be normalized before glyph mapping during shaping.
@@ -898,7 +901,7 @@ pub(crate) fn analyze_text(
             is_region_indicator,
             general_category == GeneralCategory::Control,
             is_emoji_or_pictograph,
-            contributes_to_shaping(general_category, script),
+            requires_font_coverage(ch, properties),
             force_normalize,
             is_grapheme_start,
             is_word,
@@ -964,7 +967,7 @@ fn mark_inline_objects(
         );
         char_index += text[counted_to..byte].chars().count();
         counted_to = byte;
-        info[char_index].flags = info[char_index].flags & !CharInfo::CONTRIBUTES_TO_SHAPING_MASK
+        info[char_index].flags = info[char_index].flags & !CharInfo::REQUIRES_FONT_COVERAGE_MASK
             | CharInfo::INLINE_OBJECT_MASK;
 
         let break_before = match options.inline_objects[..i].last() {
@@ -1034,21 +1037,29 @@ fn mark_inline_objects(
     }
 }
 
-/// All characters contribute to shaping except:
-/// - Control characters
-/// - Format characters, unless they use the "Inherited" script
+/// All characters require font coverage except:
+/// - Control characters, and line and paragraph separators
+/// - Default ignorable characters, which are not displayed when unsupported
+///   ([Unicode § 5.21.6][ignored]), with eight exceptions mirror from `HarfBuzz`. It shapes these
+///   characters to glyphs from the font, so they need coverage. See
+///   <https://github.com/harfbuzz/harfbuzz/blob/ae8e111455a430fc51e6abe1555435192ff5db7d/src/hb-unicode.hh#L128-L134>.
+///
+/// [ignored]: https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-5/#G40095
 #[inline(always)]
-pub(crate) fn contributes_to_shaping(general_category: GeneralCategory, script: Script) -> bool {
-    if matches!(
-        general_category,
-        GeneralCategory::Control
-            | GeneralCategory::LineSeparator
-            | GeneralCategory::ParagraphSeparator
-    ) {
-        return false;
-    }
+pub(crate) fn requires_font_coverage(ch: char, properties: Properties) -> bool {
+    let is_hidden_when_unsupported = properties.is_default_ignorable()
+        && !matches!(
+            ch,
+            '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}' | '\u{1BCA0}'..='\u{1BCA3}'
+        );
 
-    !(general_category == GeneralCategory::Format && script != Script::Inherited)
+    !is_hidden_when_unsupported
+        && !matches!(
+            properties.general_category(),
+            GeneralCategory::Control
+                | GeneralCategory::LineSeparator
+                | GeneralCategory::ParagraphSeparator
+        )
 }
 
 #[cfg(test)]

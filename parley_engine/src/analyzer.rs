@@ -284,7 +284,7 @@ mod tests {
         let [object, mark] = analysis.char_info() else {
             unreachable!()
         };
-        assert!(object.is_inline_object() && !object.contributes_to_shaping());
+        assert!(object.is_inline_object() && !object.requires_font_coverage());
         assert!(mark.is_grapheme_start() && !mark.is_inline_object());
     }
 

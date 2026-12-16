@@ -58,8 +58,8 @@ pub struct Char {
     pub ch: char,
     /// Whether the character
     pub is_control_character: bool,
-    /// True if the character should be considered when mapping glyphs.
-    pub contributes_to_shaping: bool,
+    /// Whether a font must cover the character, see [`CharInfo::requires_font_coverage`].
+    pub requires_font_coverage: bool,
     /// Indexes into the list of styles for the containing text run, to find the style applicable
     /// to this character.
     pub style_index: u16,
@@ -192,7 +192,7 @@ impl Coverage {
         total: u8::MAX,
     };
 
-    /// Complete coverage, meaning all characters contributing to shaping are covered.
+    /// All characters requiring font coverage are covered.
     ///
     /// A coverage compares equal to `COMPLETE` exactly when it is complete, see also
     /// [`Self::is_complete`].
@@ -267,9 +267,8 @@ impl CharCluster {
     }
 
     #[inline(always)]
-    fn contributes_to_shaping(ch: char) -> bool {
-        let props = Properties::get(ch);
-        crate::analysis::contributes_to_shaping(props.general_category(), props.script())
+    fn requires_font_coverage(ch: char) -> bool {
+        crate::analysis::requires_font_coverage(ch, Properties::get(ch))
     }
 
     fn decomposed(&mut self) -> Option<&[Char]> {
@@ -292,11 +291,11 @@ impl CharCluster {
                     Decomposed::Expansion(a, b) => {
                         let mut copy = self.chars[0];
                         copy.ch = a;
-                        copy.contributes_to_shaping = Self::contributes_to_shaping(a);
+                        copy.requires_font_coverage = Self::requires_font_coverage(a);
                         self.decomp.chars[0] = copy;
 
                         copy.ch = b;
-                        copy.contributes_to_shaping = Self::contributes_to_shaping(b);
+                        copy.requires_font_coverage = Self::requires_font_coverage(b);
                         self.decomp.chars[1] = copy;
 
                         self.decomp.len = 2;
@@ -327,7 +326,7 @@ impl CharCluster {
 
                 let mut copy = self.chars[0];
                 copy.ch = ch;
-                copy.contributes_to_shaping = Self::contributes_to_shaping(ch);
+                copy.requires_font_coverage = Self::requires_font_coverage(ch);
                 self.comp.chars[0] = copy;
                 self.comp.len = 1;
 
@@ -420,8 +419,6 @@ impl CharCluster {
 
             is_emoji |= info.is_emoji_or_pictograph();
 
-            let mut is_emoji_presentation_selector = false;
-
             if is_emoji {
                 if i == 0 {
                     leading_is_emoji_presentation = info.is_emoji_presentation();
@@ -436,22 +433,17 @@ impl CharCluster {
                     info.is_region_indicator(),
                 );
 
-                is_emoji_presentation_selector = category.is_presentation_selector();
-
                 emoji_dfa.step_record(category);
             }
 
-            // Variation selectors don't impact font coverage, and are default ignorable.
-            // TODO: Is there a default ignorable flag we should be using instead?
-            let contributes_to_shaping =
-                info.contributes_to_shaping() && !is_emoji_presentation_selector;
-            if contributes_to_shaping {
+            let requires_font_coverage = info.requires_font_coverage();
+            if requires_font_coverage {
                 map_len = map_len.saturating_add(1);
             }
 
             self.chars.push(Char {
                 ch,
-                contributes_to_shaping,
+                requires_font_coverage,
                 style_index,
                 is_control_character: info.is_control(),
             });
@@ -539,11 +531,11 @@ struct Mapper<'a> {
 }
 
 impl<'a> Mapper<'a> {
-    /// Returns the coverage of characters contributing to shaping.
+    /// Returns the coverage of characters requiring font coverage.
     fn coverage(&self, covers: &mut impl FnMut(char) -> bool) -> Coverage {
         let mut mapped: u8 = 0;
         for c in self.chars.iter() {
-            if c.contributes_to_shaping && covers(c.ch) {
+            if c.requires_font_coverage && covers(c.ch) {
                 mapped = mapped.saturating_add(1);
             }
         }
@@ -552,7 +544,7 @@ impl<'a> Mapper<'a> {
         // then simply considered to be complete.
         debug_assert!(
             mapped <= self.map_len,
-            "Counted more covered characters than the number of characters we consider to be contributing."
+            "Counted more covered characters than the number of characters we consider to require coverage."
         );
 
         Coverage {

@@ -83,15 +83,15 @@ impl TestContext {
         self
     }
 
-    fn expect_contributes_to_shaping_list(self, expected: Vec<bool>) -> Self {
+    fn expect_requires_font_coverage_list(self, expected: Vec<bool>) -> Self {
         let actual: Vec<_> = self
             .layout_context
             .analysis
             .char_info()
             .iter()
-            .map(|info| info.contributes_to_shaping())
+            .map(|info| info.requires_font_coverage())
             .collect();
-        assert_eq!(actual, expected, "Contributes to shaping list mismatch");
+        assert_eq!(actual, expected, "`requires_font_coverage` list mismatch");
         self
     }
 
@@ -213,7 +213,7 @@ fn test_latin_mixed_keep_all_last() {
     .expect_bidi_embed_level_list(&[])
     .expect_script_list(vec![Script::Latin, Script::Latin])
     .expect_is_control_list(vec![false, false])
-    .expect_contributes_to_shaping_list(vec![true, true])
+    .expect_requires_font_coverage_list(vec![true, true])
     .expect_force_normalize_list(vec![false, false]);
 }
 
@@ -241,7 +241,7 @@ fn test_mandatory_break_in_text() {
         .expect_is_control_list(vec![
             false, false, false, false, false, false, false, true, false,
         ])
-        .expect_contributes_to_shaping_list(vec![
+        .expect_requires_font_coverage_list(vec![
             true, true, true, true, true, true, true, false, true,
         ])
         .expect_force_normalize_list(vec![
@@ -254,7 +254,7 @@ fn test_line_separator_is_hard_break() {
     verify_analysis("A\u{2028}B", |_| {})
         .expect_soft_wrap_opportunity_list(vec![false, false, false])
         .expect_word_boundary_list(vec![true, true, true])
-        .expect_contributes_to_shaping_list(vec![true, false, true]);
+        .expect_requires_font_coverage_list(vec![true, false, true]);
 }
 
 #[test]
@@ -262,7 +262,7 @@ fn test_paragraph_separator_is_hard_break() {
     verify_analysis("A\u{2029}B", |_| {})
         .expect_soft_wrap_opportunity_list(vec![false, false, false])
         .expect_word_boundary_list(vec![true, true, true])
-        .expect_contributes_to_shaping_list(vec![true, false, true]);
+        .expect_requires_font_coverage_list(vec![true, false, true]);
 }
 
 /// A complex-script run directly followed by a mandatory break character must not get a soft
@@ -332,7 +332,7 @@ fn test_blank() {
         .expect_bidi_embed_level_list(&[])
         .expect_script_list(vec![])
         .expect_is_control_list(vec![])
-        .expect_contributes_to_shaping_list(vec![])
+        .expect_requires_font_coverage_list(vec![])
         .expect_force_normalize_list(vec![]);
 }
 
@@ -447,7 +447,7 @@ fn test_multi_char_grapheme() {
             Script::Latin,
         ])
         .expect_is_control_list(vec![false, false, false, false, false, false])
-        .expect_contributes_to_shaping_list(vec![true, true, true, true, true, true])
+        .expect_requires_font_coverage_list(vec![true, true, true, true, true, true])
         .expect_force_normalize_list(vec![false, false, false, true, false, false])
         .expect_grapheme_start_list(vec![true, true, true, false, true, true]);
 }
@@ -711,7 +711,7 @@ fn test_multi_char_grapheme_mixed_break_all() {
         Script::Latin,
     ])
     .expect_is_control_list(vec![false, false, false, false, false, false])
-    .expect_contributes_to_shaping_list(vec![true, true, true, true, true, true])
+    .expect_requires_font_coverage_list(vec![true, true, true, true, true, true])
     .expect_force_normalize_list(vec![false, false, false, true, false, false]);
 }
 
@@ -813,7 +813,7 @@ fn test_multi_char_grapheme_mixed_break_and_keep_all() {
         Script::Latin,
     ])
     .expect_is_control_list(vec![false, false, false, false, false, false])
-    .expect_contributes_to_shaping_list(vec![true, true, true, true, true, true])
+    .expect_requires_font_coverage_list(vec![true, true, true, true, true, true])
     .expect_force_normalize_list(vec![false, false, false, true, false, false]);
 }
 
@@ -838,7 +838,7 @@ fn test_multi_char_grapheme_mixed_keep_all() {
         Script::Latin,
     ])
     .expect_is_control_list(vec![false, false, false, false, false, false])
-    .expect_contributes_to_shaping_list(vec![true, true, true, true, true, true])
+    .expect_requires_font_coverage_list(vec![true, true, true, true, true, true])
     .expect_force_normalize_list(vec![false, false, false, true, false, false]);
 }
 
@@ -886,7 +886,7 @@ fn test_multi_paragraph_bidi() {
             false, false, false, false, false, false, false, false, false, false, false, false,
             true, false, false, false, false, false, false, false, false, false, false, false,
         ])
-        .expect_contributes_to_shaping_list(vec![
+        .expect_requires_font_coverage_list(vec![
             true, true, true, true, true, true, true, true, true, true, true, true, false, true,
             true, true, true, true, true, true, true, true, true, true,
         ]);
@@ -925,7 +925,7 @@ fn test_rtl_paragraph_with_non_authoritative_logical_first_char_two_paragraphs()
         .expect_is_control_list(vec![
             false, false, false, false, false, true, false, false, false, false, false,
         ])
-        .expect_contributes_to_shaping_list(vec![
+        .expect_requires_font_coverage_list(vec![
             true, true, true, true, true, false, true, true, true, true, true,
         ])
         .expect_force_normalize_list(vec![
@@ -967,7 +967,7 @@ fn test_rtl_paragraph_with_non_authoritative_logical_first_character() {
             Script::Common,
         ])
         .expect_is_control_list(vec![false, false, false, false, false])
-        .expect_contributes_to_shaping_list(vec![true, true, true, true, true])
+        .expect_requires_font_coverage_list(vec![true, true, true, true, true])
         .expect_force_normalize_list(vec![false, false, false, true, false]);
 }
 
