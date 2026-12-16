@@ -6,17 +6,15 @@
 use parley::setting::Tag;
 use parley::{
     FontFamily, FontFeature, FontFeatures, StyleProperty, TextSpacingTrim, TextSpacingTrimAdjacent,
-    TextSpacingTrimEnd, TextSpacingTrimStart,
 };
 
 use crate::test_name;
 use crate::util::TestEnv;
 
-const TRIM_ADJACENT: TextSpacingTrim = TextSpacingTrim::new(
-    TextSpacingTrimStart::Space,
-    TextSpacingTrimAdjacent::Trim,
-    TextSpacingTrimEnd::Space,
-);
+const TRIM_ADJACENT: TextSpacingTrim = TextSpacingTrim {
+    adjacent: TextSpacingTrimAdjacent::Trim,
+    ..TextSpacingTrim::SPACE_ALL
+};
 
 #[test]
 fn text_spacing_trim_modes() {

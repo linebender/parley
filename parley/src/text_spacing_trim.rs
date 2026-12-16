@@ -4,7 +4,7 @@
 use alloc::vec::Vec;
 use core::range::Range;
 
-use parlance::{BidiLevel, FontFeature, Language, Tag, TextSpacingTrim, TextSpacingTrimAdjacent};
+use parlance::{BidiLevel, FontFeature, Language, Tag, TextSpacingTrimAdjacent};
 use parley_engine::{Analysis, CharInfo, RangedFeature, TextSpacingTrimClass};
 
 use crate::resolve::ResolvedStyle;
@@ -13,7 +13,7 @@ use crate::style::Brush;
 const HALF_WIDTH: FontFeature = FontFeature::new(Tag::new(b"halt"), 1);
 
 /// Calculates the OpenType features to apply for [`parlance::TextSpacingTrimAdjacent`] (as well
-/// as [`parlance::TextSpacingTrim::TrimAll`]).
+/// as [`parlance::TextSpacingTrim::TRIM_ALL`]).
 pub(crate) fn push_trim_features<B: Brush>(
     run_chars: Range<usize>,
     run_bidi_level: BidiLevel,
@@ -91,16 +91,13 @@ fn should_trim<B: Brush>(
     }
 
     let style = &styles[usize::from(char_style_indices[char_index])];
-    match style.text_spacing_trim {
-        TextSpacingTrim::TrimAll => return true,
-        TextSpacingTrim::Contextual {
-            adjacent: TextSpacingTrimAdjacent::Space,
-            ..
-        } => return false,
-        TextSpacingTrim::Contextual {
-            adjacent: TextSpacingTrimAdjacent::Trim,
-            ..
-        } => {}
+    if style.text_spacing_trim.always {
+        return true;
+    }
+
+    match style.text_spacing_trim.adjacent {
+        TextSpacingTrimAdjacent::Space => return false,
+        TextSpacingTrimAdjacent::Trim => {}
     }
 
     match resolve_class(unresolved_class, style.locale.as_ref()) {
@@ -139,7 +136,6 @@ fn should_trim<B: Brush>(
                 next_style.locale.as_ref(),
             );
             match next_class {
-                // For close–open, trim the smaller character; the open wins a tie.
                 TextSpacingTrimClass::FullwidthOpen => style.font_size < next_style.font_size,
                 TextSpacingTrimClass::FullwidthClose
                 | TextSpacingTrimClass::OtherClose

@@ -307,7 +307,7 @@ pub enum StyleProperty<'a, B: Brush> {
     /// This is currently partially implemented. In particular, the control around line breaks
     /// is not yet implemented - so the [`TextSpacingTrimStart`] and [`TextSpacingTrimEnd`] values
     /// have no effect. Instead, only the [`TextSpacingTrimAdjacent`] is followed.
-    /// [`TextSpacingTrim::TrimAll`] is also implemented.
+    /// [`TextSpacingTrim::TRIM_ALL`] is also implemented.
     ///
     /// </div>
     ///

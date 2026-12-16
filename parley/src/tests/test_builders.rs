@@ -203,11 +203,10 @@ fn assert_builders_produce_same_result<'b>(
     assert_eq_layout_data(&layout_truth.data, &layout.data, "lcx_d_rb_one");
 }
 
-const TRIM_ADJACENT: crate::TextSpacingTrim = crate::TextSpacingTrim::new(
-    crate::TextSpacingTrimStart::Space,
-    crate::TextSpacingTrimAdjacent::Trim,
-    crate::TextSpacingTrimEnd::Space,
-);
+const TRIM_ADJACENT: crate::TextSpacingTrim = crate::TextSpacingTrim {
+    adjacent: crate::TextSpacingTrimAdjacent::Trim,
+    ..crate::TextSpacingTrim::SPACE_ALL
+};
 
 /// Returns a root style that uses non-default values.
 ///

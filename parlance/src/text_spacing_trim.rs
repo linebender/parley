@@ -6,20 +6,20 @@
 /// This trims punctuation from the fullwidth form (spaced) into the halfwidth form (trimmed),
 /// following the typographical rules defined by CSS.
 ///
+/// [`always`](Self::always) implements CSS's `trim-all`, so when it is true, the other
+/// fields are ignored.
+///
 /// [`text-spacing-trim`]: https://drafts.csswg.org/css-text-4/#text-spacing-trim-property
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextSpacingTrim {
+pub struct TextSpacingTrim {
     /// Trim all fullwidth punctuation unconditionally (CSS `trim-all`).
-    TrimAll,
-    /// Trim based on line position and neighboring punctuation.
-    Contextual {
-        /// Configures fullwidth opening punctuation at line starts.
-        start: TextSpacingTrimStart,
-        /// Configures collapsing between fullwidth punctuation characters.
-        adjacent: TextSpacingTrimAdjacent,
-        /// Configures fullwidth closing punctuation at line ends.
-        end: TextSpacingTrimEnd,
-    },
+    pub always: bool,
+    /// Configures fullwidth opening punctuation at line starts.
+    pub start: TextSpacingTrimStart,
+    /// Configures collapsing between fullwidth punctuation characters.
+    pub adjacent: TextSpacingTrimAdjacent,
+    /// Configures fullwidth closing punctuation at line ends.
+    pub end: TextSpacingTrimEnd,
 }
 
 impl Default for TextSpacingTrim {
@@ -32,46 +32,38 @@ impl Default for TextSpacingTrim {
         // - trim-start trim-adjacent trim-end
         // Setting trim-end apparently can cause issues whilst editing text: https://github.com/w3c/csswg-drafts/issues/9521.
         // As such, once this is fully implemented, we'll switch the default to:
-        // Self::Contextual { start: TextSpacingTrimStart::Trim, adjacent: TextSpacingTrimAdjacent::Trim, end: TextSpacingTrimEnd::Allow }
+        // Self { start: TextSpacingTrimStart::Trim, adjacent: TextSpacingTrimAdjacent::Trim, end: TextSpacingTrimEnd::Allow }
         Self::SPACE_ALL
     }
 }
 
 impl TextSpacingTrim {
     /// Do not trim any punctuation (CSS `space-all`).
-    pub const SPACE_ALL: Self = Self::Contextual {
+    pub const SPACE_ALL: Self = Self {
+        always: false,
         start: TextSpacingTrimStart::Space,
         adjacent: TextSpacingTrimAdjacent::Space,
         end: TextSpacingTrimEnd::Space,
     };
     /// CSS `normal`, but note the caveat [in the spec](https://drafts.csswg.org/css-text-4/#valdef-text-spacing-trim-normal).
-    pub const NORMAL: Self = Self::Contextual {
+    pub const NORMAL: Self = Self {
+        always: false,
         start: TextSpacingTrimStart::Space,
         adjacent: TextSpacingTrimAdjacent::Trim,
         end: TextSpacingTrimEnd::Allow,
     };
     /// Trim adjacent punctuation and punctuation at line starts and ends (CSS `trim-both`).
-    pub const TRIM_BOTH: Self = Self::Contextual {
+    pub const TRIM_BOTH: Self = Self {
+        always: false,
         start: TextSpacingTrimStart::Trim,
         adjacent: TextSpacingTrimAdjacent::Trim,
         end: TextSpacingTrimEnd::Trim,
     };
     /// Trim all fullwidth punctuation unconditionally (CSS `trim-all`).
-    pub const TRIM_ALL: Self = Self::TrimAll;
-
-    /// Create a contextual trimming configuration from its line start, between pairs, and
-    /// line end rules.
-    pub const fn new(
-        start: TextSpacingTrimStart,
-        adjacent: TextSpacingTrimAdjacent,
-        end: TextSpacingTrimEnd,
-    ) -> Self {
-        Self::Contextual {
-            start,
-            adjacent,
-            end,
-        }
-    }
+    pub const TRIM_ALL: Self = Self {
+        always: true,
+        ..Self::TRIM_BOTH
+    };
 }
 
 /// Trimming of opening punctuation at line starts. See [`TextSpacingTrim`].
