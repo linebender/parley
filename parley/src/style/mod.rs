@@ -304,10 +304,11 @@ pub enum StyleProperty<'a, B: Brush> {
     ///
     /// <div class="warning">
     ///
-    /// This is currently partially implemented. In particular, the control around line breaks
-    /// is not yet implemented - so the [`TextSpacingTrimStart`] and [`TextSpacingTrimEnd`] values
-    /// have no effect. Instead, only the [`TextSpacingTrimAdjacent`] is followed.
-    /// [`TextSpacingTrim::TRIM_ALL`] is also implemented.
+    /// This is currently partially implemented, in that the behaviour does not change at
+    /// line start and end. This means that the [`TextSpacingTrimStart`] and [`TextSpacingTrimEnd`] values
+    /// have no effect. Only [`TextSpacingTrimAdjacent`] or [`TextSpacingTrim::always`] is followed.
+    /// At line start/end, the trimming uses what [`TextSpacingTrimAdjacent`] would have done were the
+    /// line break not where it is.
     ///
     /// </div>
     ///
@@ -373,6 +374,8 @@ pub struct TextStyle<'family, 'settings, B: Brush> {
     /// The character that collapsible whitespace collapses to.
     pub collapsed_space: CollapsedSpace,
     /// Control over CJK punctuation. See [`StyleProperty::TextSpacingTrim`].
+    ///
+    /// Note that this is currently only partially implemented.
     pub text_spacing_trim: TextSpacingTrim,
 }
 
