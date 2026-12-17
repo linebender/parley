@@ -295,8 +295,11 @@ pub enum StyleProperty<'a, B: Brush> {
     ///
     /// This trims punctuation from the fullwidth form (spaced) into the halfwidth form (trimmed),
     /// following the typographical rules defined by CSS.
-    /// Note that the default value does not match CSS's initial value of `normal`;
-    /// use [`TextSpacingTrim::NORMAL`] for that.
+    /// By default, this is currently disabled (see the warning below).
+    // When this is fully implemented, we should also say something like:
+    // Note that the default value does not match CSS's initial value of `normal`; unless you need
+    // compatibility with existing documents, our default is better motivated.
+    ///
     ///
     /// Trimming uses the font's `halt` OpenType feature, and does nothing for a font lacking it.
     // In theory, we can (maybe even should?) also detect this by inspecting other metadata

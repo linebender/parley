@@ -33,6 +33,7 @@ impl Default for TextSpacingTrim {
         // Setting trim-end apparently can cause issues whilst editing text: https://github.com/w3c/csswg-drafts/issues/9521.
         // As such, once this is fully implemented, we'll switch the default to:
         // Self { start: TextSpacingTrimStart::Trim, adjacent: TextSpacingTrimAdjacent::Trim, end: TextSpacingTrimEnd::Allow }
+        // (and update the note on `StyleProperty::TextSpacingTrim` in Parley).
         Self::SPACE_ALL
     }
 }
