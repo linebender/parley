@@ -105,7 +105,7 @@ fn should_trim<B: Brush>(
             if char_index == context_window.start {
                 return false;
             }
-            // TODO: In theory, we should also skip variation selectors selectors for finding the neighbours
+            // TODO: In theory, we should also skip variation selectors for finding the neighbours
             let prev_index = char_index - 1;
             let prev_style = &styles[usize::from(char_style_indices[prev_index])];
             let prev_class = resolve_class(
