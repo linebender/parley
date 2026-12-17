@@ -45,13 +45,6 @@ impl TextSpacingTrim {
         adjacent: TextSpacingTrimAdjacent::Space,
         end: TextSpacingTrimEnd::Space,
     };
-    /// CSS `normal`, but note the caveat [in the spec](https://drafts.csswg.org/css-text-4/#valdef-text-spacing-trim-normal).
-    pub const NORMAL: Self = Self {
-        always: false,
-        start: TextSpacingTrimStart::Space,
-        adjacent: TextSpacingTrimAdjacent::Trim,
-        end: TextSpacingTrimEnd::Allow,
-    };
     /// Trim all fullwidth punctuation unconditionally (CSS `trim-all`).
     pub const TRIM_ALL: Self = Self {
         always: true,
