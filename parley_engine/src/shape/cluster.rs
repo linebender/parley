@@ -7,11 +7,21 @@
 use core::cmp::Ordering;
 
 use alloc::vec::Vec;
-use icu_normalizer::properties::{CanonicalComposition, CanonicalDecomposition, Decomposed};
+use icu_normalizer::properties::{
+    CanonicalCombiningClassMap, CanonicalCombiningClassMapBorrowed, CanonicalComposition,
+    CanonicalCompositionBorrowed, CanonicalDecomposition, CanonicalDecompositionBorrowed,
+    Decomposed,
+};
+use icu_properties::props::GeneralCategory;
 use parley_data::Properties;
 use parley_emoji::{EmojiDFA, EmojiPresentationStyle, EmojiSegmentationCategory};
 
 use crate::CharInfo;
+
+static DECOMPOSITION: CanonicalDecompositionBorrowed<'static> = CanonicalDecomposition::new();
+static COMPOSITION: CanonicalCompositionBorrowed<'static> = CanonicalComposition::new();
+static COMBINING_CLASS: CanonicalCombiningClassMapBorrowed<'static> =
+    CanonicalCombiningClassMap::new();
 
 #[derive(Debug, Default)]
 pub struct CharCluster {
@@ -19,9 +29,11 @@ pub struct CharCluster {
     map_len: u8,
     start: u32,
     end: u32,
-    force_normalize: bool,
-    comp: Form,
-    decomp: Form,
+    /// Whether UAX #15 normalization can change the cluster's characters. We cache this, as many
+    /// clusters don't change (like base letters), which then keeps font fallback cheaper.
+    normalizes: Option<bool>,
+    /// The cluster as last normalized by [`Self::normalize`].
+    normalized: Vec<Char>,
     emoji_presentation_style: EmojiPresentationStyle,
 }
 
@@ -249,15 +261,8 @@ impl CharCluster {
         self.map_len = 0;
         self.start = 0;
         self.end = 0;
-        self.force_normalize = false;
-        self.comp.clear();
-        self.decomp.clear();
+        self.normalizes = None;
         self.emoji_presentation_style = EmojiPresentationStyle::Default;
-    }
-
-    #[inline(always)]
-    fn len(&self) -> usize {
-        self.chars.len()
     }
 
     /// Returns the primary style index for the cluster.
@@ -271,78 +276,127 @@ impl CharCluster {
         crate::analysis::requires_font_coverage(ch, Properties::get(ch))
     }
 
-    fn decomposed(&mut self) -> Option<&[Char]> {
-        match self.decomp.state {
-            FormState::Invalid => None,
-            FormState::None => {
-                self.decomp.state = FormState::Invalid;
+    /// Normalizes the cluster into [`Self::normalized`], mostly following
+    /// [UAX #15](https://www.unicode.org/reports/tr15/).
+    ///
+    /// This only decomposes into and composes to characters covered by `covers`. Returns whether
+    /// anything changed. If not, [`Self::normalized`] is not meaningful.
+    ///
+    /// The goal here is to predict whether `harfrust`, using the font, can shape the cluster's
+    /// characters or a canonically equivalent spelling of it, or produces `.notdef`s. Note
+    /// `harfrust` itself normalizes internally, with slight departures from UAX #15. We try to
+    /// match those departures, erring on the conservative side, i.e., under-reporting coverage.
+    /// Over-reporting has higher risk of tofu.
+    ///
+    /// Note we pass `covers` as `dyn` here, keeping code size somewhat lower; the dispatch didn't
+    /// measure slower (it's not that large relative to the other work here).
+    fn normalize(&mut self, covers: &mut dyn FnMut(char) -> bool) -> bool {
+        let is_mark = |c: &Char| {
+            use GeneralCategory::{EnclosingMark, NonspacingMark, SpacingMark};
+            let category = Properties::get(c.ch).general_category();
+            matches!(category, NonspacingMark | SpacingMark | EnclosingMark)
+        };
+        let out = &mut self.normalized;
+        out.clear();
 
-                // Only attempt pairwise normalization (1 <-> 2 characters)
-                if self.chars.len() != 1 {
-                    return None;
-                }
-
-                let decomposer = const { CanonicalDecomposition::new() };
-                let decomp = decomposer.decompose(self.chars[0].ch);
-                match decomp {
-                    Decomposed::Default | Decomposed::Singleton(_) => {
-                        return None;
-                    }
-                    Decomposed::Expansion(a, b) => {
-                        let mut copy = self.chars[0];
-                        copy.ch = a;
-                        copy.requires_font_coverage = Self::requires_font_coverage(a);
-                        self.decomp.chars[0] = copy;
-
-                        copy.ch = b;
-                        copy.requires_font_coverage = Self::requires_font_coverage(b);
-                        self.decomp.chars[1] = copy;
-
-                        self.decomp.len = 2;
-                    }
-                }
-
-                self.decomp.state = FormState::Valid;
-                self.decomp.setup();
-                Some(self.decomp.chars())
+        // `harfrust` doesn't decompose clusters that have a variation selector.
+        let is_variation_selector = |c: &Char| Properties::get(c.ch).is_variation_selector();
+        let decomposes = !self.chars.iter().any(is_variation_selector);
+        let mut changed = false;
+        for &c in &self.chars {
+            if decomposes && Self::decompose(c, out, covers) {
+                changed = true;
+            } else {
+                out.push(c);
             }
-            FormState::Valid => Some(self.decomp.chars()),
         }
+
+        // Reorder each run of marks by combining class.
+        for marks in out.chunk_by_mut(|_, b| COMBINING_CLASS.get_u8(b.ch) != 0) {
+            // TODO: `harfrust` doesn't reorder runs of more than 32 marks, but still composes. We
+            // just bail, which is probably fine. `harfrust` doesn't count the first mark, hence 33.
+            if marks.len() > 32 {
+                return false;
+            }
+            marks.sort_by_key(|c| COMBINING_CLASS.get_u8(c.ch));
+        }
+
+        // Compose each mark onto its "starter" (a character with combining class 0) in-place.
+        // `out[..len]` is the result so far.
+        let (mut starter, mut len) = (0, 0);
+        for i in 0..out.len() {
+            let cur = out[i];
+            let class = COMBINING_CLASS.get_u8(cur.ch);
+            if len > 0
+                // `harfrust` only composes marks, except for Hangul where it also composes jamo. It
+                // departs a bit from UAX #15 by only composing Hangul into a whole syllable.
+                //
+                // TODO: we expediently only compose marks. We could drop this condition to compose
+                // as specified by UAX #15, but then we risk tofu as `harfrust` may not compose it.
+                // Matching `harfrust` takes Hangul-specific machinery.
+                && is_mark(&cur)
+                // In UAX #15 marks can compose onto other marks, but only in Indic scripts.
+                // `harfrust` doesn't compose those when it is using its shapers for Indic scripts.
+                // We expediently never do. That can under-report coverage in the narrow case where
+                // a font's layout tables don't have the Indic script, but the font does carry the
+                // composed sign, but not the individual parts.
+                && !is_mark(&out[starter])
+                // UAX #15 doesn't compose onto a character if there's a mark of the same or higher
+                // combining class in between.
+                && (starter + 1 == len || COMBINING_CLASS.get_u8(out[len - 1].ch) < class)
+                && let Some(ch) = COMPOSITION.compose(out[starter].ch, cur.ch)
+                && covers(ch)
+            {
+                out[starter].ch = ch;
+                out[starter].requires_font_coverage = Self::requires_font_coverage(ch);
+                changed = true;
+                continue;
+            }
+            out[len] = cur;
+            len += 1;
+            if class == 0 {
+                starter = len - 1;
+            }
+        }
+        out.truncate(len);
+        changed
     }
 
-    fn composed(&mut self) -> Option<&[Char]> {
-        match self.comp.state {
-            FormState::Invalid => None,
-            FormState::None => {
-                self.comp.state = FormState::Invalid;
-
-                // Only attempt pairwise normalization (1 <-> 2 characters)
-                if self.chars.len() != 2 {
-                    return None;
-                }
-
-                let composer = const { CanonicalComposition::new() };
-                let ch = composer.compose(self.chars[0].ch, self.chars[1].ch)?;
-
-                let mut copy = self.chars[0];
-                copy.ch = ch;
-                copy.requires_font_coverage = Self::requires_font_coverage(ch);
-                self.comp.chars[0] = copy;
-                self.comp.len = 1;
-
-                self.comp.state = FormState::Valid;
-                self.comp.setup();
-                Some(self.comp.chars())
-            }
-            FormState::Valid => Some(self.comp.chars()),
+    /// Pushes the decomposition of `c` onto `out`.
+    ///
+    /// This continues splitting pieces as long as the font has coverage for the decomposed pieces.
+    /// Returns `true` iff at least one step of decomposition succeeded.
+    fn decompose(c: Char, out: &mut Vec<Char>, covers: &mut dyn FnMut(char) -> bool) -> bool {
+        let (a, b) = match DECOMPOSITION.decompose(c.ch) {
+            // `harfrust` doesn't decompose these four Indic letters.
+            _ if matches!(c.ch, '\u{0931}' | '\u{09DC}' | '\u{09DD}' | '\u{0B94}') => return false,
+            Decomposed::Default => return false,
+            Decomposed::Singleton(a) => (a, None),
+            Decomposed::Expansion(a, b) => (a, Some(b)),
+        };
+        if b.is_some_and(|b| !covers(b)) {
+            return false;
         }
+        let part = |ch| Char {
+            ch,
+            requires_font_coverage: Self::requires_font_coverage(ch),
+            ..c
+        };
+        if !Self::decompose(part(a), out, covers) {
+            if !covers(a) {
+                return false;
+            }
+            out.push(part(a));
+        }
+        out.extend(b.map(part));
+        true
     }
 
     /// Calculate a candidate font's coverage of this character cluster.
     ///
     /// The callback `covers` should return whether the character is covered by the font under
     /// consideration. The coverage returned is the best coverage of the character cluster's
-    /// characters, or the characters of its normalized forms (see
+    /// characters, or the characters of canonically equivalent spellings (see
     /// <https://www.unicode.org/reports/tr15/>).
     ///
     /// No-break or fixed-width spaces also counts as covered if `covers` returns `true` for the
@@ -351,46 +405,34 @@ impl CharCluster {
     /// Coverages are ordered by how much of the cluster they cover, see [`Coverage`]. Note
     /// [`Coverage::total`] may be different from the count of [`Self::chars`], and may also differ
     /// between subsequent calls due to returning the best coverage of either the original
-    /// characters or one of the normalized forms.
+    /// characters or the normalized ones.
     pub fn calculate_coverage(&mut self, mut covers: impl FnMut(char) -> bool) -> Coverage {
-        let len = self.len();
-        let mut best_coverage = Mapper {
-            chars: &self.chars[..len],
+        let coverage = Mapper {
+            chars: &self.chars,
             map_len: self.map_len,
         }
         .coverage(&mut covers);
-        if best_coverage.is_complete() {
-            return best_coverage;
-        }
-        if self.force_normalize && self.composed().is_some() {
-            let coverage = self.comp.coverage(&mut covers);
-            if coverage > best_coverage {
-                best_coverage = coverage;
-                if coverage.is_complete() {
-                    return best_coverage;
-                }
-            }
-        }
-        if self.decomposed().is_some() {
-            let coverage = self.decomp.coverage(&mut covers);
-            if coverage > best_coverage {
-                best_coverage = coverage;
-                if coverage.is_complete() {
-                    return best_coverage;
-                }
-            }
-            if !self.force_normalize && self.composed().is_some() {
-                let coverage = self.comp.coverage(&mut covers);
-                if coverage > best_coverage {
-                    best_coverage = coverage;
-                    if coverage.is_complete() {
-                        return best_coverage;
-                    }
-                }
-            }
+        if coverage.is_complete() {
+            return coverage;
         }
 
-        best_coverage
+        // See the performance note about this check on `CharCluster::normalizes`.
+        if self.normalizes.is_none() {
+            self.normalizes = Some(match *self.chars {
+                // Many clusters are a single character, which can only change by decomposing.
+                [c] => !matches!(DECOMPOSITION.decompose(c.ch), Decomposed::Default),
+                _ => self.normalize(&mut |_| true),
+            });
+        }
+        if self.normalizes == Some(true) && self.normalize(&mut covers) {
+            let required = self.normalized.iter().filter(|c| c.requires_font_coverage);
+            let normalized = Mapper {
+                chars: &self.normalized,
+                map_len: u8::try_from(required.count()).unwrap_or(u8::MAX),
+            };
+            return coverage.max(normalized.coverage(&mut covers));
+        }
+        coverage
     }
 
     /// Rebuilds `self` in-place using the existing allocation for the given grapheme.
@@ -409,7 +451,6 @@ impl CharCluster {
         // Reset cluster but keep allocation
         self.clear();
 
-        let mut force_normalize = false;
         let mut is_emoji = false;
         let mut map_len: u8 = 0;
         let mut emoji_dfa = EmojiDFA::new();
@@ -418,8 +459,6 @@ impl CharCluster {
 
         for (i, (ch, info, style_index)) in chars.enumerate() {
             *code_unit_offset_in_string += ch.len_utf8();
-            force_normalize |= info.force_normalize();
-
             is_emoji |= info.is_emoji_or_pictograph();
 
             if is_emoji {
@@ -457,74 +496,11 @@ impl CharCluster {
         self.map_len = map_len;
         self.start = start;
         self.end = end;
-        self.force_normalize = force_normalize;
 
         if is_emoji {
             self.emoji_presentation_style =
                 emoji_dfa.presentation_style(leading_is_emoji_presentation);
         }
-    }
-}
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-enum FormState {
-    None,
-    Valid,
-    Invalid,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct Form {
-    chars: [Char; 2],
-    len: u8,
-    map_len: u8,
-    state: FormState,
-}
-
-impl Default for Form {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Form {
-    fn new() -> Self {
-        Self {
-            chars: [Char::default(), Char::default()],
-            len: 0,
-            map_len: 0,
-            state: FormState::None,
-        }
-    }
-
-    fn clear(&mut self) {
-        self.chars = [Char::default(), Char::default()];
-        self.len = 0;
-        self.map_len = 0;
-        self.state = FormState::None;
-    }
-
-    #[inline(always)]
-    fn chars(&self) -> &[Char] {
-        &self.chars[..self.len as usize]
-    }
-
-    #[inline(always)]
-    fn setup(&mut self) {
-        self.map_len = self
-            .chars()
-            .iter()
-            .filter(|c| !c.is_control_character)
-            .count() as u8;
-    }
-
-    #[inline(always)]
-    fn coverage(&self, covers: &mut impl FnMut(char) -> bool) -> Coverage {
-        Mapper {
-            chars: &self.chars[..self.len as usize],
-            map_len: self.map_len,
-        }
-        .coverage(covers)
     }
 }
 
@@ -574,9 +550,80 @@ impl<'a> Mapper<'a> {
 
 #[cfg(test)]
 mod tests {
+    use alloc::string::String;
+
+    use harfrust::{Buffer, Font, FontFuncs, GlyphId, ShapeOptions, ShaperFont};
+
     use crate::shape::Whitespace;
 
-    use super::Coverage;
+    use super::{Char, CharCluster, Coverage};
+
+    const ROBOTO: &[u8] =
+        include_bytes!("../../../parley_dev/assets/fonts/roboto_fonts/Roboto-Regular.ttf");
+
+    /// A fake font that maps the characters in the string to `GlyphId::new(1)`.
+    struct Has<'a>(&'a str);
+
+    impl FontFuncs for Has<'_> {
+        fn nominal_glyph(&self, _: &ShaperFont<'_, '_>, c: u32) -> Option<GlyphId> {
+            let has = char::from_u32(c).is_some_and(|c| self.0.contains(c));
+            has.then_some(GlyphId::new(1))
+        }
+    }
+
+    /// Check we say a font covers a cluster exactly when `harfrust` shapes it without `.notdef`.
+    #[test]
+    fn coverage_matches_shaping() {
+        // Tuples of the characters a font may have, and the clusters that we check for coverage.
+        //
+        // This tests every possible subset of the font's characters.
+        let cases = [
+            (
+                "e\u{302}\u{323}\u{EA}\u{1EB9}\u{1EC7}",
+                "\u{1EC7} e\u{302}\u{323} \u{EA}\u{323}",
+            ),
+            (
+                "a\u{300}\u{301}\u{E0}\u{E1}",
+                "a\u{300}\u{301} \u{E1}\u{300}",
+            ),
+            (
+                "A\u{30A}\u{20DD}\u{C5}\u{212B}",
+                "\u{212B} A\u{30A} A\u{20DD}\u{30A} \u{212B}\u{FE00} A\u{30A}\u{FE00}",
+            ),
+            ("\u{1100}\u{1161}\u{11A8}\u{AC00}\u{AC01}", "\u{AC01}"),
+            ("\u{16D67}\u{16D68}", "\u{16D67}\u{16D67}"),
+        ];
+        let font = Font::new(ROBOTO.to_vec(), 0).unwrap();
+        for (all, texts) in cases {
+            for subset in 0..1_u32 << all.chars().count() {
+                let has = all.chars().enumerate();
+                let has = has.filter(|(i, _)| subset >> i & 1 != 0);
+                let has: String = has.map(|(_, c)| c).collect();
+                let funcs = Has(&has);
+                let font = ShaperFont::new(&font).with_font_funcs(Some(&funcs));
+                for text in texts.split(' ') {
+                    let mut buffer = Buffer::new();
+                    buffer.push_str(text);
+                    buffer.guess_segment_properties();
+                    harfrust::shape(&font, &mut buffer, ShapeOptions::new()).unwrap();
+                    let shaped = buffer.glyph_infos().iter().all(|g| g.glyph_id != 0);
+
+                    let mut cluster = CharCluster::default();
+                    for ch in text.chars() {
+                        let requires_font_coverage = CharCluster::requires_font_coverage(ch);
+                        cluster.map_len += u8::from(requires_font_coverage);
+                        cluster.chars.push(Char {
+                            ch,
+                            requires_font_coverage,
+                            ..Char::default()
+                        });
+                    }
+                    let coverage = cluster.calculate_coverage(|c| has.contains(c));
+                    assert_eq!(coverage.is_complete(), shaped, "{text:?} with {has:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn ordering() {
