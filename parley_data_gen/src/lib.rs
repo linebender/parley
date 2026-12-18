@@ -6,12 +6,12 @@
 use icu_properties::{
     CodePointMapData, CodePointSetData,
     props::{
-        BidiClass, DefaultIgnorableCodePoint, Emoji, EmojiModifier, EmojiModifierBase,
-        EmojiPresentation, ExtendedPictographic, GeneralCategory, GraphemeClusterBreak, LineBreak,
-        Script, VariationSelector,
+        BidiClass, DefaultIgnorableCodePoint, EastAsianWidth, Emoji, EmojiModifier,
+        EmojiModifierBase, EmojiPresentation, ExtendedPictographic, GeneralCategory,
+        GraphemeClusterBreak, LineBreak, Script, VariationSelector,
     },
 };
-use parley_data::Properties;
+use parley_data::{Properties, TextSpacingTrimClass};
 use std::io::{BufWriter, Write};
 
 const COPYRIGHT_HEADER: &str =
@@ -44,6 +44,8 @@ pub fn generate(out: std::path::PathBuf, config: &Config) {
     let emoji_modifier_data = CodePointSetData::new::<EmojiModifier>();
     let emoji_modifier_base_data = CodePointSetData::new::<EmojiModifierBase>();
 
+    let east_asian_width_data = CodePointMapData::<EastAsianWidth>::new();
+
     // Generate the data required for `CompositeProps`.
     // Dense characters table for 0..=0x10FFFF
     let mut characters = Vec::with_capacity(0x110000);
@@ -58,6 +60,12 @@ pub fn generate(out: std::path::PathBuf, config: &Config) {
         // tracks is an ICU4X implementation detail that we try to match.
         let needs_dictionary_word_break = line_break_data.get32(cp) == LineBreak::ComplexContext
             || matches!(script_data.get32(cp), Script::Han | Script::Hiragana);
+
+        let text_spacing_trim_class = TextSpacingTrimClass::classify(
+            cp,
+            general_category_data.get32(cp),
+            east_asian_width_data.get32(cp),
+        );
 
         let v = Properties::new(
             script_data.get32(cp),
@@ -80,6 +88,7 @@ pub fn generate(out: std::path::PathBuf, config: &Config) {
             emoji_presentation_data.contains32(cp),
             emoji_modifier_data.contains32(cp),
             emoji_modifier_base_data.contains32(cp),
+            text_spacing_trim_class,
         );
         characters.push(u64::from(v).cast_signed());
     }

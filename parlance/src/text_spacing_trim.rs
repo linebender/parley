@@ -1,0 +1,89 @@
+// Copyright 2026 the Parley Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+/// Control over CJK punctuation, corresponding to the CSS [`text-spacing-trim`] property.
+///
+/// This trims punctuation from the fullwidth form (spaced) into the halfwidth form (trimmed),
+/// following the typographical rules defined by CSS.
+///
+/// [`always`](Self::always) implements CSS's `trim-all`, so when it is true, the other
+/// fields are ignored.
+///
+/// [`text-spacing-trim`]: https://drafts.csswg.org/css-text-4/#text-spacing-trim-property
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextSpacingTrim {
+    /// Trim all fullwidth punctuation unconditionally (CSS `trim-all`).
+    pub always: bool,
+    /// Configures fullwidth opening punctuation at line starts.
+    pub start: TextSpacingTrimStart,
+    /// Configures collapsing between fullwidth punctuation characters.
+    pub adjacent: TextSpacingTrimAdjacent,
+    /// Configures fullwidth closing punctuation at line ends.
+    pub end: TextSpacingTrimEnd,
+}
+
+impl Default for TextSpacingTrim {
+    fn default() -> Self {
+        // TODO: For the moment, we haven't implemented the `start`/`end` modes in
+        // Parley yet, so SPACE_ALL maintains current behaviour.
+        // CSS specifies that the initial should be NORMAL, but its caveats suggests
+        // that a better default without being constrained by existing content is:
+        // - trim-start trim-adjacent allow-end; OR
+        // - trim-start trim-adjacent trim-end
+        // Setting trim-end apparently can cause issues whilst editing text: https://github.com/w3c/csswg-drafts/issues/9521.
+        // As such, once this is fully implemented, we'll switch the default to:
+        // Self { start: TextSpacingTrimStart::Trim, adjacent: TextSpacingTrimAdjacent::Trim, end: TextSpacingTrimEnd::Allow }
+        // (and update the note on `StyleProperty::TextSpacingTrim` in Parley).
+        Self::SPACE_ALL
+    }
+}
+
+impl TextSpacingTrim {
+    /// Do not trim any punctuation (CSS `space-all`).
+    pub const SPACE_ALL: Self = Self {
+        always: false,
+        start: TextSpacingTrimStart::Space,
+        adjacent: TextSpacingTrimAdjacent::Space,
+        end: TextSpacingTrimEnd::Space,
+    };
+    /// Trim all fullwidth punctuation unconditionally (CSS `trim-all`).
+    pub const TRIM_ALL: Self = Self {
+        always: true,
+        // Arbitrary, as `always` ignores these:
+        start: TextSpacingTrimStart::Trim,
+        adjacent: TextSpacingTrimAdjacent::Trim,
+        end: TextSpacingTrimEnd::Trim,
+    };
+}
+
+/// Trimming of opening punctuation at line starts. See [`TextSpacingTrim`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextSpacingTrimStart {
+    /// Set full-width (CSS `space-start`).
+    Space,
+    /// Set half-width (CSS `trim-start`).
+    Trim,
+    /// Set full-width on the first line of each paragraph, half-width on wrapped lines
+    /// (CSS `space-first`).
+    SpaceFirst,
+}
+
+/// Trimming of adjacent punctuation within a line. See [`TextSpacingTrim`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextSpacingTrimAdjacent {
+    /// Set full-width (CSS `space-adjacent`).
+    Space,
+    /// Collapse spacing between adjacent punctuation (CSS `trim-adjacent`).
+    Trim,
+}
+
+/// Trimming of closing punctuation at line ends. See [`TextSpacingTrim`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextSpacingTrimEnd {
+    /// Set full-width (CSS `space-end`).
+    Space,
+    /// Set half-width (CSS `trim-end`).
+    Trim,
+    /// Set half-width only if needed to fit on the line, before justification (CSS `allow-end`).
+    Allow,
+}

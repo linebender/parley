@@ -51,6 +51,9 @@ use icu_properties::props::{BidiClass, GeneralCategory, GraphemeClusterBreak, Sc
 
 /// Baked data (`PackTab` tables).
 pub(crate) mod generated;
+mod text_spacing_trim;
+
+pub use text_spacing_trim::TextSpacingTrimClass;
 
 /// Unicode character properties relevant for text analysis.
 #[derive(Copy, Clone, Debug)]
@@ -70,6 +73,7 @@ impl Properties {
     const IS_EMOJI_MODIFIER_BITS: u32 = 1;
     const IS_EMOJI_MODIFIER_BASE_BITS: u32 = 1;
     const IS_DEFAULT_IGNORABLE_BITS: u32 = 1;
+    const TEXT_SPACING_TRIM_CLASS_BITS: u32 = TextSpacingTrimClass::BITS;
 
     const SCRIPT_SHIFT: u32 = 0;
     const GC_SHIFT: u32 = Self::SCRIPT_SHIFT + Self::SCRIPT_BITS;
@@ -91,14 +95,16 @@ impl Properties {
         Self::IS_EMOJI_MODIFIER_SHIFT + Self::IS_EMOJI_MODIFIER_BITS;
     const IS_DEFAULT_IGNORABLE_SHIFT: u32 =
         Self::IS_EMOJI_MODIFIER_BASE_SHIFT + Self::IS_EMOJI_MODIFIER_BASE_BITS;
+    const TEXT_SPACING_TRIM_CLASS_SHIFT: u32 =
+        Self::IS_DEFAULT_IGNORABLE_SHIFT + Self::IS_DEFAULT_IGNORABLE_BITS;
 
     #[inline(always)]
     /// Returns the properties for a given character.
     pub fn get(ch: char) -> Self {
-        let inner: u32 = generated::composite_packtab_get(u32::from(ch).try_into().unwrap());
+        let inner: u64 = generated::composite_packtab_get(u32::from(ch).try_into().unwrap());
         // If we ever set the highest bit, `inner` would become i64.
         // Make sure to use `cast_unsigned` in that case.
-        Self(inner.into())
+        Self(inner)
     }
 
     /// Creates a new [`Properties`] from the given properties
@@ -116,6 +122,7 @@ impl Properties {
         is_emoji_presentation: bool,
         is_emoji_modifier: bool,
         is_emoji_modifier_base: bool,
+        text_spacing_trim_class: TextSpacingTrimClass,
     ) -> Self {
         // The TrieValue implementation is guaranteed to be stable (strongly enough for our purposes, at least).
         // See https://github.com/unicode-org/icu4x/issues/6067#issuecomment-5361908792 and
@@ -138,7 +145,8 @@ impl Properties {
                 | ((is_emoji as u64) << Self::IS_EMOJI_SHIFT)
                 | ((is_emoji_presentation as u64) << Self::IS_EMOJI_PRESENTATION_SHIFT)
                 | ((is_emoji_modifier as u64) << Self::IS_EMOJI_MODIFIER_SHIFT)
-                | ((is_emoji_modifier_base as u64) << Self::IS_EMOJI_MODIFIER_BASE_SHIFT),
+                | ((is_emoji_modifier_base as u64) << Self::IS_EMOJI_MODIFIER_BASE_SHIFT)
+                | ((text_spacing_trim_class as u64) << Self::TEXT_SPACING_TRIM_CLASS_SHIFT),
         )
     }
 
@@ -274,6 +282,15 @@ impl Properties {
             Self::IS_DEFAULT_IGNORABLE_BITS,
         ) != 0
     }
+
+    /// Returns the character's [`TextSpacingTrimClass`].
+    #[inline(always)]
+    pub fn text_spacing_trim_class(&self) -> TextSpacingTrimClass {
+        TextSpacingTrimClass::from_bits(self.bits(
+            Self::TEXT_SPACING_TRIM_CLASS_SHIFT,
+            Self::TEXT_SPACING_TRIM_CLASS_BITS,
+        ))
+    }
 }
 
 impl From<Properties> for u64 {
@@ -284,11 +301,11 @@ impl From<Properties> for u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::Properties;
+    use super::{Properties, TextSpacingTrimClass};
     use icu_properties::props::{
-        BidiClass, DefaultIgnorableCodePoint, Emoji, EmojiModifier, EmojiModifierBase,
-        EmojiPresentation, ExtendedPictographic, GeneralCategory, GraphemeClusterBreak, LineBreak,
-        RegionalIndicator, Script, VariationSelector,
+        BidiClass, DefaultIgnorableCodePoint, EastAsianWidth, Emoji, EmojiModifier,
+        EmojiModifierBase, EmojiPresentation, ExtendedPictographic, GeneralCategory,
+        GraphemeClusterBreak, LineBreak, RegionalIndicator, Script, VariationSelector,
     };
     use icu_properties::{CodePointMapData, CodePointSetData};
 
@@ -332,6 +349,7 @@ mod tests {
         is_emoji_presentation: bool,
         is_emoji_modifier: bool,
         is_emoji_modifier_base: bool,
+        text_spacing_trim_class: TextSpacingTrimClass,
     }
 
     impl UnclampedProperties {
@@ -364,6 +382,11 @@ mod tests {
                 is_emoji_presentation: CodePointSetData::new::<EmojiPresentation>().contains32(cp),
                 is_emoji_modifier: CodePointSetData::new::<EmojiModifier>().contains32(cp),
                 is_emoji_modifier_base: CodePointSetData::new::<EmojiModifierBase>().contains32(cp),
+                text_spacing_trim_class: TextSpacingTrimClass::classify(
+                    cp,
+                    CodePointMapData::<GeneralCategory>::new().get32(cp),
+                    CodePointMapData::<EastAsianWidth>::new().get32(cp),
+                ),
             }
         }
 
@@ -385,6 +408,7 @@ mod tests {
                 is_emoji_presentation: properties.is_emoji_presentation(),
                 is_emoji_modifier: properties.is_emoji_modifier(),
                 is_emoji_modifier_base: properties.is_emoji_modifier_base(),
+                text_spacing_trim_class: properties.text_spacing_trim_class(),
             }
         }
 
@@ -404,6 +428,7 @@ mod tests {
                 self.is_emoji_presentation,
                 self.is_emoji_modifier,
                 self.is_emoji_modifier_base,
+                self.text_spacing_trim_class,
             )
         }
     }

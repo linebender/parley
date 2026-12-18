@@ -20,7 +20,10 @@ pub use font::{
     FontVariations, FontWeight, FontWidth, GenericFamily,
 };
 pub use fontique::Language;
-pub use parlance::{LineBreak, OverflowWrap, TextWrapMode, WordBreak};
+pub use parlance::{
+    LineBreak, OverflowWrap, TextSpacingTrim, TextSpacingTrimAdjacent, TextSpacingTrimEnd,
+    TextSpacingTrimStart, TextWrapMode, WordBreak,
+};
 pub use styleset::StyleSet;
 
 /// Whitespace collapsing and hanging behavior.
@@ -288,6 +291,32 @@ pub enum StyleProperty<'a, B: Brush> {
     WhiteSpaceCollapse(WhiteSpaceCollapse),
     /// The character that collapsible whitespace collapses to.
     CollapsedSpace(CollapsedSpace),
+    /// Control over CJK punctuation, corresponding to the CSS [`text-spacing-trim`] property.
+    ///
+    /// This trims punctuation from the fullwidth form (spaced) into the halfwidth form (trimmed),
+    /// following the typographical rules defined by CSS.
+    /// By default, this is currently disabled (see the warning below).
+    // When this is fully implemented, we should also say something like:
+    // Note that the default value does not match CSS's initial value of `normal`; unless you need
+    // compatibility with existing documents, our default is better motivated.
+    ///
+    ///
+    /// Trimming uses the font's `halt` OpenType feature, and does nothing for a font lacking it.
+    // In theory, we can (maybe even should?) also detect this by inspecting other metadata
+    // about the font, but that will take a lot of effort.
+    ///
+    /// <div class="warning">
+    ///
+    /// This is currently partially implemented, in that the behaviour does not change at
+    /// line start and end. This means that the [`TextSpacingTrimStart`] and [`TextSpacingTrimEnd`] values
+    /// have no effect. Only [`TextSpacingTrimAdjacent`] or [`TextSpacingTrim::always`] is followed.
+    /// At line start/end, the trimming uses what [`TextSpacingTrimAdjacent`] would have done were the
+    /// line break not where it is.
+    ///
+    /// </div>
+    ///
+    /// [`text-spacing-trim`]: https://drafts.csswg.org/css-text-4/#text-spacing-trim-property.
+    TextSpacingTrim(TextSpacingTrim),
 }
 
 /// Unresolved styles.
@@ -347,6 +376,10 @@ pub struct TextStyle<'family, 'settings, B: Brush> {
     pub white_space_collapse: WhiteSpaceCollapse,
     /// The character that collapsible whitespace collapses to.
     pub collapsed_space: CollapsedSpace,
+    /// Control over CJK punctuation. See [`StyleProperty::TextSpacingTrim`].
+    ///
+    /// Note that this is currently only partially implemented.
+    pub text_spacing_trim: TextSpacingTrim,
 }
 
 impl<B: Brush> Default for TextStyle<'static, 'static, B> {
@@ -379,6 +412,7 @@ impl<B: Brush> Default for TextStyle<'static, 'static, B> {
             text_wrap_mode: TextWrapMode::default(),
             white_space_collapse: WhiteSpaceCollapse::default(),
             collapsed_space: CollapsedSpace::default(),
+            text_spacing_trim: TextSpacingTrim::default(),
         }
     }
 }
@@ -464,6 +498,12 @@ impl<B: Brush> From<LineBreak> for StyleProperty<'_, B> {
 impl<B: Brush> From<OverflowWrap> for StyleProperty<'_, B> {
     fn from(value: OverflowWrap) -> Self {
         StyleProperty::OverflowWrap(value)
+    }
+}
+
+impl<B: Brush> From<TextSpacingTrim> for StyleProperty<'_, B> {
+    fn from(value: TextSpacingTrim) -> Self {
+        StyleProperty::TextSpacingTrim(value)
     }
 }
 

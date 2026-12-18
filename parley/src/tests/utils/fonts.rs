@@ -16,6 +16,7 @@ use crate::FontContext;
 pub(crate) const FONT_FAMILY_LIST: &[FontFamilyName<'_>] = &[
     FontFamilyName::Named(Cow::Borrowed("Roboto")),
     FontFamilyName::Named(Cow::Borrowed("Noto Kufi Arabic")),
+    FontFamilyName::Named(Cow::Borrowed("Noto Sans CJK SC")),
 ];
 
 pub(crate) fn load_fonts(

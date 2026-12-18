@@ -12,6 +12,7 @@ use super::layout::Layout;
 use super::resolve::{ResolveContext, ResolvedStyle, StyleRun};
 use super::style::{Brush, FontFeature};
 use crate::FloatedBox;
+use crate::text_spacing_trim::push_trim_features;
 use crate::{FontContext, FontData, Spacing};
 
 use fontique::{self, Query, QueryCandidate, QueryFamily, QueryFont};
@@ -101,6 +102,7 @@ pub(crate) fn shape_text<'a, B: Brush>(
         rcx,
         styles,
         char_style_indices,
+        analysis,
         features_scratch,
         scale,
     );
@@ -147,6 +149,7 @@ struct FontSelector<'a, 'b, B: Brush> {
     rcx: &'a ResolveContext,
     styles: &'a [ResolvedStyle<B>],
     char_style_indices: &'b [u16],
+    analysis: &'b Analysis,
     features_scratch: &'b mut Vec<RangedFeature>,
     scale: f32,
     /// Style index of the last cluster a font was selected for.
@@ -170,6 +173,7 @@ impl<'a, 'b, B: Brush> FontSelector<'a, 'b, B> {
         rcx: &'a ResolveContext,
         styles: &'a [ResolvedStyle<B>],
         char_style_indices: &'b [u16],
+        analysis: &'b Analysis,
         features_scratch: &'b mut Vec<RangedFeature>,
         scale: f32,
     ) -> Self {
@@ -181,6 +185,7 @@ impl<'a, 'b, B: Brush> FontSelector<'a, 'b, B> {
             rcx,
             styles,
             char_style_indices,
+            analysis,
             features_scratch,
             scale,
             style_index: 0,
@@ -215,13 +220,21 @@ impl<B: Brush> parley_engine::FontSelector for FontSelector<'_, '_, B> {
         self.features_scratch.clear();
         // Merge font features with letter-spacing ligature suppression.
         if style.letter_spacing != 0. && !segment.script.is_cursive() {
-            // Later values override earlier values.
             self.features_scratch
                 .extend(OPTIONAL_LIGATURES_OFF.iter().map(|&feature| RangedFeature {
                     feature,
                     range: whole_run,
                 }));
         }
+        push_trim_features(
+            run.char_range,
+            segment.bidi_level,
+            self.analysis,
+            self.styles,
+            self.char_style_indices,
+            self.features_scratch,
+        );
+        // User-provided features override those we apply above.
         self.features_scratch
             .extend(style_features.iter().map(|&feature| RangedFeature {
                 feature,
