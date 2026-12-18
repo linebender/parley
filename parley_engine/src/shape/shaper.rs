@@ -35,13 +35,18 @@ impl RangedFeature {
             "feature range {:?} is invalid for run of length {run_len}",
             self.range,
         );
-        // TODO: In theory, if any of these features span the entire run, we could convert them into a HarfRust feature
-        // with range GLOBAL_START..GLOBAL_END, which might be slightly more optimised.
+        // If a feature spans the entire run, we convert them into a HarfRust feature with global
+        // range. That uses slightly faster code paths in HarfRust.
+        let end = if self.range.start == 0 && self.range.end == run_len {
+            harfrust::Feature::GLOBAL_END
+        } else {
+            self.range.end
+        };
         harfrust::Feature {
             tag: harfrust::Tag::new(&self.feature.tag.to_bytes()),
             value: u32::from(self.feature.value),
             start: self.range.start,
-            end: self.range.end,
+            end,
         }
     }
 }

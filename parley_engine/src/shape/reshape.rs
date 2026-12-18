@@ -1125,7 +1125,11 @@ impl Reshaper {
                     .iter()
                     .map(|&f| harfrust::Feature {
                         start: f.start.clamp(local_start, local_end) - local_start,
-                        end: f.end.clamp(local_start, local_end) - local_start,
+                        end: match f.end {
+                            // Keep global features global.
+                            harfrust::Feature::GLOBAL_END => f.end,
+                            end => end.clamp(local_start, local_end) - local_start,
+                        },
                         ..f
                     }),
             );
