@@ -359,6 +359,7 @@ impl ShapedText {
         self.runs.push(ShapedRun {
             range,
             font_size: options.font_size,
+            point_size: options.point_size,
             font_index,
             characters_range: Range::from(characters_start as u32..self.characters.len() as u32),
             shaped_clusters_range,
@@ -381,6 +382,8 @@ pub struct ShapedRun {
     pub range: TextRange,
     /// Font size.
     pub font_size: f32,
+    /// The run's [`ShapeOptions::point_size`].
+    pub point_size: f32,
     /// This run's font, as an index into [`ShapedText::fonts`].
     pub font_index: usize,
     /// This run's characters, as a range into [`ShapedText::characters`].
