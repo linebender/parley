@@ -1,10 +1,11 @@
 // Copyright 2024 the Parley Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use alloc::string::String;
-use alloc::sync::Arc;
-use alloc::{vec, vec::Vec};
-use hashbrown::HashMap;
+#![allow(unsafe_code, reason = "DirectWrite bindings require unsafe FFI calls.")]
+
+use super::{DiscoveredFamilies, DiscoveredFamily, Discovery};
+use crate::{Face, FamilyIndex, GenericFamily, Language, Script, SystemFonts, script};
+use std::io;
 use std::{
     ffi::{OsString, c_void},
     os::windows::ffi::OsStringExt,
@@ -23,11 +24,6 @@ use windows::{
     core::{Interface, OutRef, PCWSTR, implement},
 };
 
-use super::{
-    FallbackKey, FamilyId, FamilyInfo, FamilyNameMap, FontInfo, GenericFamily, GenericFamilyMap,
-    ScriptExt, SourcePathMap,
-};
-
 const DEFAULT_GENERIC_FAMILIES: &[(GenericFamily, &[&str])] = &[
     (GenericFamily::Serif, &["Times New Roman"]),
     (GenericFamily::SansSerif, &["Arial"]),
@@ -40,104 +36,82 @@ const DEFAULT_GENERIC_FAMILIES: &[(GenericFamily, &[&str])] = &[
     (GenericFamily::FangSong, &["FangSong"]),
 ];
 
-/// Raw access to the collection of local system fonts.
-pub(crate) struct SystemFonts {
-    pub(crate) name_map: Arc<FamilyNameMap>,
-    pub(crate) generic_families: Arc<GenericFamilyMap>,
-    source_cache: SourcePathMap,
-    family_map: HashMap<FamilyId, Option<FamilyInfo>>,
-    dwrite_fonts: DWriteSystemFonts,
-}
-
-impl SystemFonts {
-    pub(crate) fn new() -> Self {
-        let dwrite_fonts = DWriteSystemFonts::new(false).unwrap();
-        let mut name_map = FamilyNameMap::default();
-        for family in dwrite_fonts.families() {
-            if let Some(names) = family.names() {
-                let [first_name, other_names @ ..] = names.as_slice() else {
-                    continue;
-                };
-                let id = name_map.get_or_insert(first_name).id();
-                for other_name in other_names {
-                    name_map.add_alias(id, other_name);
-                }
-            }
-        }
-        let mut generic_families = GenericFamilyMap::default();
-        for (family, names) in DEFAULT_GENERIC_FAMILIES {
-            generic_families.set(
-                *family,
-                names
-                    .iter()
-                    .filter_map(|name| name_map.get(name))
-                    .map(|name| name.id()),
-            );
-        }
-        Self {
-            name_map: Arc::new(name_map),
-            generic_families: Arc::new(generic_families),
-            source_cache: SourcePathMap::default(),
-            family_map: HashMap::default(),
-            dwrite_fonts,
-        }
-    }
-
-    pub(crate) fn family(&mut self, id: FamilyId) -> Option<FamilyInfo> {
-        match self.family_map.get(&id) {
-            Some(Some(family)) => return Some(family.clone()),
-            Some(None) => return None,
-            _ => {}
-        }
-        let name = self.name_map.get_by_id(id)?;
-        let mut fonts = smallvec::SmallVec::<[FontInfo; 4]>::default();
-        if let Some(family) = self.dwrite_fonts.family_by_name(name.name()) {
-            for font in family.fonts() {
-                if let Some(font) = FontInfo::from_dwrite(&font, &mut self.source_cache)
-                    && !fonts
-                        .iter()
-                        .any(|f| f.source().id() == font.source().id() && f.index() == font.index())
-                {
-                    fonts.push(font);
-                }
-            }
-            if !fonts.is_empty() {
-                let family = FamilyInfo::new(name.clone(), fonts);
-                self.family_map.insert(id, Some(family.clone()));
-                return Some(family);
-            }
-        }
-        self.family_map.insert(id, None);
-        None
-    }
-
-    pub(crate) fn fallback(&mut self, key: impl Into<FallbackKey>) -> Option<FamilyId> {
-        // DirectWrite does not have a function to get the default font for a script and locale pair
-        // so here we provide a sample of the intended script instead.
-        let key = key.into();
-        let text = key.script().sample()?;
-        let locale = key.locale_str();
-        let family_name = self.dwrite_fonts.family_name_for_text(text, locale)?;
-        self.name_map.get(&family_name).map(|name| name.id())
-    }
-}
-
-impl FontInfo {
-    fn from_dwrite(font: &DWriteFont, paths: &mut SourcePathMap) -> Option<Self> {
-        let path = font.file_path()?;
-        let index = font.index();
-        let data = paths.get_or_insert(&path);
-        Self::from_source(data, index)
-    }
-}
-
-struct DWriteSystemFonts {
+#[derive(Debug)]
+pub(crate) struct Backend {
     collection: IDWriteFontCollection,
     fallback: Option<IDWriteFontFallback>,
-    map_buf: Vec<u16>,
 }
 
-impl DWriteSystemFonts {
+pub(crate) fn discover() -> io::Result<Discovery> {
+    let dwrite_fonts = Backend::new(false).map_err(io::Error::other)?;
+    let mut families = Vec::new();
+    for family in dwrite_fonts.families() {
+        if let Some(names) = family.names() {
+            let mut names = names.into_iter();
+            let Some(name) = names.next() else {
+                continue;
+            };
+            families.push(DiscoveredFamily {
+                name,
+                aliases: names.collect(),
+            });
+        }
+    }
+    let mut generics = Vec::new();
+    for &(generic, names) in DEFAULT_GENERIC_FAMILIES {
+        for &name in names {
+            generics.push((generic, name.to_owned()));
+        }
+    }
+    Ok(Discovery {
+        families: DiscoveredFamilies::Lazy(families),
+        generics,
+        deduplicate_generics: false,
+        backend: Some(dwrite_fonts),
+    })
+}
+
+impl Backend {
+    pub(crate) fn faces(&self, family_name: &str) -> Vec<Face> {
+        let mut faces = Vec::new();
+        if let Some(family) = self.family_by_name(family_name) {
+            for font in family.fonts() {
+                if let Some(path) = font.file_path() {
+                    let face = Face {
+                        path,
+                        index: font.index(),
+                        attributes: None,
+                    };
+                    if !faces.contains(&face) {
+                        faces.push(face);
+                    }
+                }
+            }
+        }
+        faces
+    }
+
+    pub(crate) fn fallback(
+        &self,
+        catalog: &SystemFonts,
+        script: Script,
+        language: Option<Language>,
+    ) -> Option<FamilyIndex> {
+        // DirectWrite does not have a function to get the default font for a script and locale pair
+        // so here we provide a sample of the intended script instead.
+        let family_name = self.fallback_for_text(script::sample(script)?, language)?;
+        catalog.family_index(&family_name)
+    }
+
+    pub(crate) fn fallback_for_text(
+        &self,
+        text: &str,
+        language: Option<Language>,
+    ) -> Option<String> {
+        let locale = language.as_ref().map(Language::as_str);
+        self.family_name_for_text(text, locale)
+    }
+
     fn new(update: bool) -> windows_core::Result<Self> {
         unsafe {
             let factory = DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED)?;
@@ -153,7 +127,6 @@ impl DWriteSystemFonts {
             Ok(Self {
                 collection,
                 fallback,
-                map_buf: vec![],
             })
         }
     }
@@ -196,15 +169,15 @@ impl DWriteSystemFonts {
         }
     }
 
-    fn family_name_for_text(&mut self, text: &str, locale: Option<&str>) -> Option<String> {
-        self.map_buf.clear();
-        self.map_buf.extend(text.encode_utf16());
-        let text_len = self.map_buf.len();
+    fn family_name_for_text(&self, text: &str, locale: Option<&str>) -> Option<String> {
+        let mut map_buf = smallvec::SmallVec::<[u16; 128]>::default();
+        map_buf.extend(text.encode_utf16());
+        let text_len = map_buf.len();
         if let Some(locale) = locale {
-            self.map_buf.extend(locale.encode_utf16());
+            map_buf.extend(locale.encode_utf16());
         }
-        self.map_buf.push(0);
-        let (text, locale) = self.map_buf.split_at(text_len);
+        map_buf.push(0);
+        let (text, locale) = map_buf.split_at(text_len);
         let source: IDWriteTextAnalysisSource = TextSource { text, locale }.into();
         unsafe {
             let mut cur_offset = 0;

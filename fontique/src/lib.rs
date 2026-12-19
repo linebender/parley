@@ -90,8 +90,6 @@ pub use impl_fontconfig::FromFontconfig;
 pub use parlance::{FontStyle, FontWeight, FontWidth, GenericFamily, Language, Script, Synthesis};
 pub use source::{SourceId, SourceInfo, SourceKind};
 
-#[cfg(all(feature = "system", target_vendor = "apple"))]
-use objc2 as _;
 pub use source_cache::{SourceCache, SourceCacheOptions};
 
 #[cfg(not(target_has_atomic = "64"))]

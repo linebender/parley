@@ -1228,8 +1228,20 @@ dependencies = [
 name = "fontique"
 version = "0.14.0"
 dependencies = [
+ "fontique_system",
  "hashbrown",
  "linebender_resource_handle",
+ "memmap2",
+ "parlance",
+ "read-fonts 0.47.0",
+ "smallvec",
+]
+
+[[package]]
+name = "fontique_system"
+version = "0.14.0"
+dependencies = [
+ "hashbrown",
  "memmap2",
  "objc2 0.6.5",
  "objc2-core-foundation",
@@ -1239,6 +1251,7 @@ dependencies = [
  "read-fonts 0.47.0",
  "roxmltree",
  "smallvec",
+ "unicase",
  "windows 0.62.2",
  "windows-core 0.62.2",
  "yeslogic-fontconfig-sys",
@@ -3984,6 +3997,12 @@ dependencies = [
  "web-time",
  "winit",
 ]
+
+[[package]]
+name = "unicase"
+version = "2.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
 
 [[package]]
 name = "unicode-ident"

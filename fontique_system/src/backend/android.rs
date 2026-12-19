@@ -1,23 +1,18 @@
 // Copyright 2024 the Parley Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use alloc::{
-    boxed::Box,
-    str::FromStr,
-    string::{String, ToString},
-    sync::Arc,
-    vec,
-    vec::Vec,
-};
+use std::io;
 use std::path::Path;
+use std::str::FromStr;
 
 use hashbrown::HashMap;
 use roxmltree::{Document, Node};
 
-use super::{
-    FallbackKey, FamilyId, FamilyInfo, FamilyNameMap, GenericFamily, GenericFamilyMap, Language,
-    Script, scan,
+use super::{DiscoveredFace, DiscoveredFamilies, Discovery};
+use crate::{
+    Face, Family, FamilyIndex, GenericFamily, Language, NameKey, Script, SystemFonts, scan,
 };
+use unicase::UniCase;
 
 // TODO: Use actual generic families here, where available, when fonts.xml is properly parsed.
 //       system-ui should map to `variant="compact"` in some scripts during fallback resolution.
@@ -38,41 +33,68 @@ const DEFAULT_GENERIC_FAMILIES: &[(GenericFamily, &[&str])] = &[
     (GenericFamily::Math, &["Noto Sans Math", "Noto Sans"]),
 ];
 
-pub(crate) struct SystemFonts {
-    pub(crate) name_map: Arc<FamilyNameMap>,
-    pub(crate) generic_families: Arc<GenericFamilyMap>,
-    family_map: HashMap<FamilyId, FamilyInfo>,
-    locale_fallback: Box<[(Language, FamilyId)]>,
-    script_fallback: Box<[(Script, FamilyId)]>,
+#[derive(Debug)]
+pub(crate) struct Backend {
+    locale_fallback: Box<[(Language, FamilyIndex)]>,
+    script_fallback: Box<[(Script, FamilyIndex)]>,
 }
 
-impl SystemFonts {
-    pub(crate) fn new() -> Self {
-        let android_root: String = std::env::var("ANDROID_ROOT").unwrap_or("/system".to_string());
+pub(crate) fn load() -> io::Result<SystemFonts> {
+    let android_root = std::env::var("ANDROID_ROOT").unwrap_or_else(|_| "/system".to_string());
+    let android_root = Path::new(&android_root);
+    let mut faces = Vec::new();
+    scan_path(&android_root.join("fonts"), 8, 0, &mut faces);
+    let xml = std::fs::read_to_string(android_root.join("etc/fonts.xml"));
+    Ok(Backend::catalog(faces, xml.as_deref().ok()))
+}
 
-        let scan::ScannedCollection {
-            family_names: mut name_map,
-            families: family_map,
-            postscript_names,
-            ..
-        } = scan::ScannedCollection::from_paths(Path::new(&android_root).join("fonts").to_str(), 8);
-        let mut generic_families = GenericFamilyMap::default();
-        for (family, names) in DEFAULT_GENERIC_FAMILIES {
-            generic_families.set(
-                *family,
-                names
-                    .iter()
-                    .filter_map(|name| name_map.get(name))
-                    .map(|name| name.id()),
-            );
+fn scan_path(path: &Path, max_depth: u32, depth: u32, faces: &mut Vec<DiscoveredFace>) {
+    if path.is_dir() {
+        if depth > max_depth {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(path) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            scan_path(&entry.path(), max_depth, depth + 1, faces);
+        }
+    } else {
+        scan::scan_file(path, faces);
+    }
+}
+
+impl Backend {
+    fn catalog(mut faces: Vec<DiscoveredFace>, xml: Option<&str>) -> SystemFonts {
+        let mut postscript_names = Vec::new();
+        for face in &mut faces {
+            postscript_names.push((
+                std::mem::take(&mut face.postscript_name),
+                face.family.clone(),
+            ));
+        }
+        let mut generics = Vec::new();
+        for &(generic, names) in DEFAULT_GENERIC_FAMILIES {
+            for &name in names {
+                generics.push((generic, name.to_owned()));
+            }
         }
 
+        let mut name_map = SystemFonts::from_discovery(Discovery {
+            families: DiscoveredFamilies::Eager(faces),
+            generics,
+            ..Discovery::default()
+        });
+        let postscript_names: HashMap<_, _> = postscript_names
+            .into_iter()
+            .filter_map(|(name, family)| Some((name, name_map.family_index(&family)?)))
+            .collect();
         let mut locale_fallback = vec![];
         let mut script_fallback = vec![];
 
         // Try to get generic info from fonts.xml
-        if let Ok(s) = std::fs::read_to_string(Path::new(&android_root).join("etc/fonts.xml"))
-            && let Ok(doc) = Document::parse(s.clone().as_str())
+        if let Some(s) = xml
+            && let Ok(doc) = Document::parse(s)
         {
             let root = doc.root_element();
             if root.tag_name().name() == "familyset"
@@ -92,13 +114,12 @@ impl SystemFonts {
                                     continue;
                                 }
                                 let to_n = name_map.get_or_insert(to);
-                                name_map.add_alias(to_n.id(), name);
+                                name_map.add_alias(to_n, name);
                             }
                         }
                         "family" => {
                             if let Some(name) = child.attribute("name") {
-                                let f = name_map.get_or_insert(name);
-                                let _id = f.id();
+                                let _id = name_map.get_or_insert(name);
                                 for _child in child.children() {
                                     // TODO: map using postScriptName when available other­
                                     //       wise use the file name, and perhaps if necess­
@@ -178,24 +199,24 @@ impl SystemFonts {
             }
         }
 
-        Self {
-            name_map: Arc::new(name_map),
-            generic_families: Arc::new(generic_families),
-            family_map,
+        name_map.backend = Some(Self {
             locale_fallback: locale_fallback.into(),
             script_fallback: script_fallback.into(),
-        }
+        });
+        name_map
     }
 
-    pub(crate) fn family(&self, id: FamilyId) -> Option<FamilyInfo> {
-        self.family_map.get(&id).cloned()
+    pub(crate) fn faces(&self, _family_name: &str) -> Vec<Face> {
+        Vec::new()
     }
 
-    pub(crate) fn fallback(&self, key: impl Into<FallbackKey>) -> Option<FamilyId> {
-        let key: FallbackKey = key.into();
-        let script = key.script();
-
-        key.locale()
+    pub(crate) fn fallback(
+        &self,
+        catalog: &SystemFonts,
+        script: Script,
+        language: Option<Language>,
+    ) -> Option<FamilyIndex> {
+        language
             .and_then(|locale| {
                 self.locale_fallback
                     .iter()
@@ -209,10 +230,43 @@ impl SystemFonts {
                     .map(|(_, fid)| *fid)
             })
             .or_else(|| {
-                self.generic_families
-                    .get(GenericFamily::SansSerif)
+                catalog
+                    .generic_families(GenericFamily::SansSerif)
                     .first()
                     .copied()
             })
+    }
+
+    pub(crate) fn fallback_for_text(
+        &self,
+        _text: &str,
+        _language: Option<Language>,
+    ) -> Option<String> {
+        None
+    }
+}
+
+impl SystemFonts {
+    fn get_or_insert(&mut self, name: &str) -> FamilyIndex {
+        if let Some(index) = self.family_index(name) {
+            return index;
+        }
+        let index = FamilyIndex(self.families.len());
+        self.families.push(Family {
+            name: name.to_owned(),
+            aliases: Vec::new(),
+            faces: Vec::new().into(),
+        });
+        self.names
+            .insert(NameKey(UniCase::new(name.to_owned())), index);
+        index
+    }
+
+    fn add_alias(&mut self, index: FamilyIndex, name: &str) {
+        if self.family_index(name).is_none() {
+            self.names
+                .insert(NameKey(UniCase::new(name.to_owned())), index);
+            self.families[index.0].aliases.push(name.to_owned());
+        }
     }
 }
