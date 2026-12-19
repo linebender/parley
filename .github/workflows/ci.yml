@@ -170,6 +170,9 @@ jobs:
       - name: cargo clippy (auxiliary)
         run: cargo hack clippy --workspace --locked --optional-deps --each-feature --ignore-unknown-features --features std --tests --benches --examples -- -D warnings
 
+      - name: cargo lints
+        run: cargo --config 'build.warnings="deny"' check --workspace
+
   clippy-stable-wasm:
     name: cargo clippy (wasm32)
     runs-on: ubuntu-latest

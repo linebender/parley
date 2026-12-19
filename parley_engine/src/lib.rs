@@ -110,7 +110,7 @@
 //!   This is useful for `no_std` environments.
 //!   However, note that the `libm` crate is not as efficient as the standard library.
 //! - `bytemuck`: Forwarded to [`parlance`][] which then implements traits from `bytemuck` on its types.
-//! - `complex-scripts`: Enable dictionary-based line and word breaking for complex scripts (CJK, Thai, Khmer, Lao, Myanmar).
+//! - `complex_scripts`: Enable dictionary-based line and word breaking for complex scripts (CJK, Thai, Khmer, Lao, Myanmar).
 //!   When disabled, a lightweight segmenter is used that falls back to character-level breaks for those scripts.
 //!   See [`DictionaryProvider`][] for full details.
 //!
