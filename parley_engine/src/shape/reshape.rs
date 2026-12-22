@@ -1229,7 +1229,7 @@ impl Reshaper {
             HarfShapeOptions::new()
                 .plan(Some(shaper_plan))
                 .features(&self.features)
-                .point_size(Some(run.font_size)),
+                .point_size(Some(run.point_size)),
         )
         .expect("buffer direction and script match the shape plan");
         run.font_size / instance.units_per_em() as f32
