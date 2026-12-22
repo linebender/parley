@@ -3,34 +3,17 @@
 
 //! Range based style application.
 
-use alloc::vec;
-
 use super::{Brush, RangedProperty, RangedStyle, ResolvedProperty, ResolvedStyle, StyleRun, Vec};
 use crate::util::resolve_range;
 use core::ops::RangeBounds;
 
 /// Builder for constructing an ordered sequence of non-overlapping ranged
 /// styles from a collection of ranged style properties.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct RangedStyleBuilder<B: Brush> {
     properties: Vec<RangedProperty<B>>,
     scratch_styles: Vec<RangedStyle<B>>,
-    root_style: ResolvedStyle<B>,
-    len: usize,
-}
-
-impl<B: Brush> Default for RangedStyleBuilder<B> {
-    fn default() -> Self {
-        Self {
-            properties: vec![],
-            scratch_styles: vec![],
-            root_style: ResolvedStyle::default(),
-            // We use `usize::MAX` as a sentinel that `begin` hasn't been called.
-            // This is required (rather than requiring the root style in the constructor)
-            // as we want to support re-using this value.
-            len: usize::MAX,
-        }
-    }
+    root: Option<RangedStyle<B>>,
 }
 
 impl<B: Brush> RangedStyleBuilder<B> {
@@ -40,8 +23,10 @@ impl<B: Brush> RangedStyleBuilder<B> {
     pub(crate) fn begin(&mut self, root_style: ResolvedStyle<B>, len: usize) {
         self.properties.clear();
         self.scratch_styles.clear();
-        self.root_style = root_style;
-        self.len = len;
+        self.root = Some(RangedStyle {
+            style: root_style,
+            range: (0..len).into(),
+        });
     }
 
     /// Change a property of the root style, which covers the full range of text.
@@ -50,11 +35,11 @@ impl<B: Brush> RangedStyleBuilder<B> {
     ///
     /// If [`begin`](Self::begin) has not been called before using this method.
     pub(crate) fn push_default(&mut self, property: ResolvedProperty<B>) {
-        assert!(
-            self.len != usize::MAX,
-            "Internal error: Must call `begin` before setting properties on a `RangedStyleBuilder`."
-        );
-        self.root_style.apply(property);
+        let root = self
+            .root
+            .as_mut()
+            .expect("Must call `begin` before `push_default`");
+        root.style.apply(property);
     }
 
     /// Override a property for the specified range of text.
@@ -63,11 +48,8 @@ impl<B: Brush> RangedStyleBuilder<B> {
     ///
     /// If [`begin`](Self::begin) has not been called before using this method.
     pub(crate) fn push(&mut self, property: ResolvedProperty<B>, range: impl RangeBounds<usize>) {
-        assert!(
-            self.len != usize::MAX,
-            "Internal error: Must call `begin` before setting properties on a `RangedStyleBuilder`."
-        );
-        let range = resolve_range(range, self.len);
+        let root = self.root.as_ref().expect("Must call `begin` before `push`");
+        let range = resolve_range(range, root.range.end);
         self.properties.push(RangedProperty {
             property,
             range: range.into(),
@@ -82,17 +64,11 @@ impl<B: Brush> RangedStyleBuilder<B> {
     ) {
         style_table.clear();
         style_runs.clear();
-        if self.len == usize::MAX {
-            self.properties.clear();
-            self.scratch_styles.clear();
-            self.root_style = ResolvedStyle::default();
+        let Some(root) = self.root.take() else {
             return;
-        }
+        };
         let styles = &mut self.scratch_styles;
-        styles.push(RangedStyle {
-            style: self.root_style.clone(),
-            range: (0..self.len).into(),
-        });
+        styles.push(root.clone());
         for prop in &self.properties {
             if prop.range.start > prop.range.end {
                 continue;
@@ -160,7 +136,7 @@ impl<B: Brush> RangedStyleBuilder<B> {
         // The root style is always at index 0 and is the parent of every other style.
         style_table.reserve(styles.len() + 1);
         style_runs.reserve(styles.len());
-        style_table.push(self.root_style.clone());
+        style_table.push(root.style);
         for style in styles.drain(..) {
             let style_index = if style.style == style_table[0] {
                 0
@@ -176,8 +152,6 @@ impl<B: Brush> RangedStyleBuilder<B> {
         }
 
         self.properties.clear();
-        self.root_style = ResolvedStyle::default();
-        self.len = usize::MAX;
     }
 }
 

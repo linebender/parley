@@ -16,7 +16,7 @@ use parley_engine::break_overrides::LineBreakOverrideFn;
 use parley_engine::{AnalysisDataSources, DictionaryProvider, InlineObject};
 
 use crate::inline_box::{FloatedBox, InlineBox, LayoutInlineBox};
-use crate::resolve::{ResolvedStyle, StyleRun};
+use crate::resolve::StyleRun;
 use crate::util::resolve_range;
 
 #[derive(Clone, Copy)]
@@ -566,13 +566,6 @@ fn build_into_layout<B: Brush>(
     fcx: &mut FontContext,
     options: BuilderOptions<'_>,
 ) {
-    if text.is_empty() && lcx.style_runs.is_empty() {
-        lcx.style_table.push(ResolvedStyle::default());
-        lcx.style_runs.push(StyleRun {
-            style_index: 0,
-            range: (0..0).into(),
-        });
-    }
     assert!(
         !lcx.style_runs.is_empty(),
         "at least one style run is required"

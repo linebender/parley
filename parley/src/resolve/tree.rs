@@ -347,6 +347,22 @@ mod tests {
     use alloc::vec::Vec;
     use core::range::Range;
 
+    // TODO: This needing to exist demonstrates that these tests are wrongly layered.
+    fn root_style() -> ResolvedStyle<u32> {
+        let mut fcx = crate::FontContext {
+            collection: fontique::Collection::new(fontique::CollectionOptions {
+                shared: false,
+                system_fonts: false,
+            }),
+            source_cache: fontique::SourceCache::default(),
+        };
+        crate::resolve::ResolveContext::default().resolve_entire_style_set(
+            &mut fcx,
+            &crate::TextStyle::default(),
+            1.0,
+        )
+    }
+
     #[test]
     fn preserve_breaks_collapses_across_text_and_style_boundaries() {
         for (input, expected) in [
@@ -363,7 +379,7 @@ mod tests {
                 let mut builder = TreeStyleBuilder::<u32>::default();
                 builder.begin(ResolvedStyle {
                     white_space_collapse: WhiteSpaceCollapse::PreserveBreaks,
-                    ..ResolvedStyle::default()
+                    ..root_style()
                 });
                 builder.push_text(&input[..split], &mut shaping_splits);
                 builder.push_style_modification_span([ResolvedProperty::FontSize(20.)].into_iter());
@@ -381,7 +397,7 @@ mod tests {
         let mut builder = TreeStyleBuilder::<u32>::default();
         builder.begin(ResolvedStyle {
             white_space_collapse: WhiteSpaceCollapse::Collapse,
-            ..ResolvedStyle::default()
+            ..root_style()
         });
         builder.push_style_modification_span(
             [
@@ -417,7 +433,7 @@ mod tests {
         let mut builder = TreeStyleBuilder::<u32>::default();
         builder.begin(ResolvedStyle {
             white_space_collapse: WhiteSpaceCollapse::Collapse,
-            ..ResolvedStyle::default()
+            ..root_style()
         });
         builder.push_text(" \u{00a0}text\u{00a0} ", &mut shaping_splits);
 
@@ -434,7 +450,7 @@ mod tests {
         let mut builder = TreeStyleBuilder::<u32>::default();
         builder.begin(ResolvedStyle {
             white_space_collapse: WhiteSpaceCollapse::Collapse,
-            ..ResolvedStyle::default()
+            ..root_style()
         });
         builder.push_style_modification_span([ResolvedProperty::FontSize(20.)].into_iter());
         builder.push_text("A ", &mut shaping_splits);
@@ -459,7 +475,7 @@ mod tests {
         let mut builder = TreeStyleBuilder::<u32>::default();
         builder.begin(ResolvedStyle {
             white_space_collapse: WhiteSpaceCollapse::Collapse,
-            ..ResolvedStyle::default()
+            ..root_style()
         });
         builder.push_text("A ", &mut shaping_splits);
         builder.push_style_modification_span(
@@ -485,7 +501,7 @@ mod tests {
         let mut builder = TreeStyleBuilder::<u32>::default();
         builder.begin(ResolvedStyle {
             white_space_collapse: WhiteSpaceCollapse::Collapse,
-            ..ResolvedStyle::default()
+            ..root_style()
         });
         builder.push_text("A  ", &mut shaping_splits);
         builder.push_style_modification_span(
@@ -509,7 +525,7 @@ mod tests {
     fn reuses_style_id_when_returning_to_parent_span() {
         let mut shaping_splits = Vec::new();
         let mut builder = TreeStyleBuilder::<u32>::default();
-        builder.begin(ResolvedStyle::default());
+        builder.begin(root_style());
         builder.push_text("A", &mut shaping_splits);
         builder.push_style_modification_span([ResolvedProperty::FontSize(20.)].into_iter());
         builder.push_text("B", &mut shaping_splits);
@@ -535,7 +551,7 @@ mod tests {
     fn reuses_root_style_id_across_multiple_pop_return_cycles() {
         let mut shaping_splits = Vec::new();
         let mut builder = TreeStyleBuilder::<u32>::default();
-        builder.begin(ResolvedStyle::default());
+        builder.begin(root_style());
         builder.push_text("A", &mut shaping_splits);
         builder.push_style_modification_span([ResolvedProperty::FontSize(20.)].into_iter());
         builder.push_text("B", &mut shaping_splits);
@@ -564,7 +580,7 @@ mod tests {
     fn materialises_ancestor_spans_without_text() {
         let mut shaping_splits = Vec::new();
         let mut builder = TreeStyleBuilder::<u32>::default();
-        builder.begin(ResolvedStyle::default());
+        builder.begin(root_style());
         builder.push_style_modification_span([ResolvedProperty::FontSize(40.)].into_iter());
         builder.push_style_modification_span([ResolvedProperty::FontSize(20.)].into_iter());
         builder.push_text("B", &mut shaping_splits);
@@ -589,7 +605,7 @@ mod tests {
     #[test]
     fn empty_text_uses_root_style() {
         let mut builder = TreeStyleBuilder::<u32>::default();
-        builder.begin(ResolvedStyle::default());
+        builder.begin(root_style());
 
         let mut style_table = Vec::new();
         let mut style_runs = Vec::new();
@@ -605,7 +621,7 @@ mod tests {
     fn reuses_parent_and_root_style_ids_after_nested_pop() {
         let mut shaping_splits = Vec::new();
         let mut builder = TreeStyleBuilder::<u32>::default();
-        builder.begin(ResolvedStyle::default());
+        builder.begin(root_style());
         builder.push_text("R", &mut shaping_splits);
         builder.push_style_modification_span([ResolvedProperty::FontSize(20.)].into_iter());
         builder.push_text("A", &mut shaping_splits);
@@ -646,7 +662,7 @@ mod tests {
             let mut builder = TreeStyleBuilder::<u32>::default();
             builder.begin(ResolvedStyle {
                 white_space_collapse: WhiteSpaceCollapse::Collapse,
-                ..ResolvedStyle::default()
+                ..root_style()
             });
             builder.push_text(before, &mut shaping_splits);
             builder.push_style_modification_span(ideographic.clone().into_iter());
@@ -664,7 +680,7 @@ mod tests {
         let mut builder = TreeStyleBuilder::<u32>::default();
         builder.begin(ResolvedStyle {
             white_space_collapse: WhiteSpaceCollapse::Collapse,
-            ..ResolvedStyle::default()
+            ..root_style()
         });
         assert_eq!(builder.text(), "");
         assert!(!builder.has_pending_whitespace());
