@@ -408,7 +408,7 @@ pub(crate) enum ResolvedProperty<B: Brush> {
 }
 
 /// Flattened group of style properties.
-#[derive(Clone, PartialEq, Debug, Default)]
+#[derive(Clone, PartialEq, Debug)]
 pub(crate) struct ResolvedStyle<B: Brush> {
     /// Index in the style table of the style of the enclosing span (the root style refers to
     /// itself).
