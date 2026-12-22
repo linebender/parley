@@ -518,7 +518,7 @@ impl Inner {
             return false;
         };
         // We only get mutable access now that we know the font can be supplied, to prevent copying
-        // the data when when nothing changes.
+        // the data when nothing changes.
         Arc::make_mut(&mut self.data)
             .families
             .insert(family.id(), family);
