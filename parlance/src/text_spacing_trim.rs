@@ -22,29 +22,34 @@ pub struct TextSpacingTrim {
     pub end: TextSpacingTrimEnd,
 }
 
+/*
+// TODO: For the moment, we haven't implemented the `start`/`end` modes in
+// Parley yet, so we don't want to provide a misleading Default impl.
 impl Default for TextSpacingTrim {
     fn default() -> Self {
-        // TODO: For the moment, we haven't implemented the `start`/`end` modes in
-        // Parley yet, so SPACE_ALL maintains current behaviour.
         // CSS specifies that the initial should be NORMAL, but its caveats suggests
         // that a better default without being constrained by existing content is:
         // - trim-start trim-adjacent allow-end; OR
         // - trim-start trim-adjacent trim-end
-        // Setting trim-end apparently can cause issues whilst editing text: https://github.com/w3c/csswg-drafts/issues/9521.
-        // As such, once this is fully implemented, we'll switch the default to:
-        // Self { start: TextSpacingTrimStart::Trim, adjacent: TextSpacingTrimAdjacent::Trim, end: TextSpacingTrimEnd::Allow }
-        // (and update the note on `StyleProperty::TextSpacingTrim` in Parley).
-        Self::SPACE_ALL
+        // Setting trim-end apparently can cause issues whilst editing text: https://github.com/w3c/csswg-drafts/issues/9521,
+        // so we choose the former
+        Self {
+            start: TextSpacingTrimStart::Trim,
+            adjacent: TextSpacingTrimAdjacent::Trim,
+            end: TextSpacingTrimEnd::Allow,
+            always: false,
+        }
     }
 }
+*/
 
 impl TextSpacingTrim {
     /// Do not trim any punctuation (CSS `space-all`).
     pub const SPACE_ALL: Self = Self {
-        always: false,
         start: TextSpacingTrimStart::Space,
         adjacent: TextSpacingTrimAdjacent::Space,
         end: TextSpacingTrimEnd::Space,
+        always: false,
     };
     /// Trim all fullwidth punctuation unconditionally (CSS `trim-all`).
     pub const TRIM_ALL: Self = Self {

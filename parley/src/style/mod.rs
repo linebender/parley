@@ -412,7 +412,7 @@ impl<B: Brush> Default for TextStyle<'static, 'static, B> {
             text_wrap_mode: TextWrapMode::default(),
             white_space_collapse: WhiteSpaceCollapse::default(),
             collapsed_space: CollapsedSpace::default(),
-            text_spacing_trim: TextSpacingTrim::default(),
+            text_spacing_trim: TextSpacingTrim::SPACE_ALL,
         }
     }
 }
