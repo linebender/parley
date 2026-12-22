@@ -1,0 +1,61 @@
+[package]
+name = "fontique_system"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "System font discovery and fallback."
+keywords = ["font", "text"]
+categories = ["os", "text-processing"]
+publish = false
+
+[features]
+# Load fontconfig via dlopen.
+fontconfig_dlopen = ["yeslogic-fontconfig-sys/dlopen"]
+
+[dependencies]
+hashbrown = { workspace = true }
+parlance = { workspace = true }
+read-fonts = { workspace = true, features = ["std"] }
+unicase = { workspace = true }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+memmap2 = "0.9.11"
+
+[target.'cfg(target_os = "android")'.dependencies]
+roxmltree = "0.21.1"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+smallvec = { workspace = true }
+windows = { version = "0.62.2", features = ["Win32_Graphics_DirectWrite"] }
+windows-core = "0.62.2"
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+# FIX: Enable relax-sign-encoding to prevent the bug described in this issue: https://github.com/madsmtm/objc2/issues/566
+objc2 = { version = "0.6.5", features = ["std", "relax-sign-encoding"] }
+# NOTE: When updating objc2-foundation, objc2-core-foundation, or objc2-core-text make sure to use the version of objc2
+# that they reference to prevent crate duplication.
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "alloc",
+    "NSArray",
+    "NSEnumerator",
+    "NSPathUtilities",
+    "NSString",
+] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "CFBase",
+    "CFURL",
+] }
+objc2-core-text = { version = "0.3.2", default-features = false, features = [
+    "CTFont",
+    "CTFontDescriptor",
+    "CTFontCollection",
+] }
+
+# OpenHarmony reports `target_os = "linux"` but ships no Fontconfig library.
+[target.'cfg(all(any(target_os = "linux", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd", target_os = "dragonfly"), not(target_env = "ohos")))'.dependencies]
+yeslogic-fontconfig-sys = "6.0.1"
+
+[lints]
+workspace = true

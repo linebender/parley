@@ -591,4 +591,26 @@ mod tests {
         assert!(synthesis.embolden());
         assert!(!synthesis.has_variations());
     }
+
+    #[test]
+    fn maybe_override_attributes_only_replaces_defaults() {
+        let mut font = font_info(ROBOTO);
+        assert_eq!(font.width(), FontWidth::NORMAL);
+        assert_eq!(font.style(), FontStyle::Normal);
+        assert_eq!(font.weight(), FontWeight::NORMAL);
+
+        font.maybe_override_attributes(FontWidth::CONDENSED, FontStyle::Italic, FontWeight::BOLD);
+        assert_eq!(font.width(), FontWidth::CONDENSED);
+        assert_eq!(font.style(), FontStyle::Italic);
+        assert_eq!(font.weight(), FontWeight::BOLD);
+
+        font.maybe_override_attributes(
+            FontWidth::EXPANDED,
+            FontStyle::Oblique(None),
+            FontWeight::LIGHT,
+        );
+        assert_eq!(font.width(), FontWidth::CONDENSED);
+        assert_eq!(font.style(), FontStyle::Italic);
+        assert_eq!(font.weight(), FontWeight::BOLD);
+    }
 }

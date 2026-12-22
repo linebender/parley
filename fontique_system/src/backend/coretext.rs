@@ -1,16 +1,13 @@
 // Copyright 2024 the Parley Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use super::{
-    FallbackKey, FamilyId, FamilyInfo, FamilyNameMap, GenericFamily, GenericFamilyMap, ScriptExt,
-    scan,
-};
-use alloc::format;
-use alloc::string::ToString;
-use alloc::sync::Arc;
-use alloc::vec::Vec;
+#![allow(unsafe_code, reason = "CoreText bindings require unsafe FFI calls.")]
+
+use super::{DiscoveredFace, DiscoveredFamilies, Discovery};
+use crate::{Face, FamilyIndex, GenericFamily, Language, Script, SystemFonts, scan, script};
 use core::ptr::{null, null_mut};
-use hashbrown::{HashMap, HashSet};
+use hashbrown::HashSet;
+use objc2 as _;
 use objc2_core_foundation::{
     CFArray, CFDictionary, CFRange, CFRetained, CFString, CFType, CFURL, CFURLPathStyle,
 };
@@ -20,7 +17,7 @@ use objc2_core_text::{
 use objc2_foundation::{
     NSSearchPathDirectory, NSSearchPathDomainMask, NSSearchPathForDirectoriesInDomains,
 };
-use parlance::Script;
+use std::io;
 use std::path::{Path, PathBuf};
 
 const DEFAULT_GENERIC_FAMILIES: &[(GenericFamily, &[&str])] = &[
@@ -34,47 +31,43 @@ const DEFAULT_GENERIC_FAMILIES: &[(GenericFamily, &[&str])] = &[
     (GenericFamily::Math, &["STIX Two Math"]),
 ];
 
-pub(crate) struct SystemFonts {
-    pub(crate) name_map: Arc<FamilyNameMap>,
-    pub(crate) generic_families: Arc<GenericFamilyMap>,
-    family_map: HashMap<FamilyId, FamilyInfo>,
+#[derive(Debug)]
+pub(crate) struct Backend;
+
+pub(crate) fn discover() -> io::Result<Discovery> {
+    let faces = scan_system_fonts().unwrap_or_default();
+    let mut generics = Vec::new();
+    for &(generic, names) in DEFAULT_GENERIC_FAMILIES {
+        for &name in names {
+            generics.push((generic, name.to_owned()));
+        }
+    }
+
+    Ok(Discovery {
+        families: DiscoveredFamilies::Eager(faces),
+        generics,
+        deduplicate_generics: false,
+        backend: Some(Backend),
+    })
 }
 
-impl SystemFonts {
-    pub(crate) fn new() -> Self {
-        let scanned = scan_system_fonts().unwrap_or_default();
-        let name_map = scanned.family_names;
-        let mut generic_families = GenericFamilyMap::default();
-        for (family, names) in DEFAULT_GENERIC_FAMILIES {
-            generic_families.set(
-                *family,
-                names
-                    .iter()
-                    .filter_map(|name| name_map.get(name))
-                    .map(|name| name.id()),
-            );
-        }
-        Self {
-            name_map: Arc::new(name_map),
-            generic_families: Arc::new(generic_families),
-            family_map: scanned.families,
-        }
+impl Backend {
+    pub(crate) fn faces(&self, _family_name: &str) -> Vec<Face> {
+        Vec::new()
     }
 
-    pub(crate) fn family(&mut self, id: FamilyId) -> Option<FamilyInfo> {
-        self.family_map.get(&id).cloned()
-    }
-
-    pub(crate) fn fallback(&mut self, key: impl Into<FallbackKey>) -> Option<FamilyId> {
+    pub(crate) fn fallback(
+        &self,
+        catalog: &SystemFonts,
+        script: Script,
+        language: Option<Language>,
+    ) -> Option<FamilyIndex> {
         const HANI: Script = Script::from_bytes(*b"Hani");
         const HANT: Script = Script::from_bytes(*b"Hant");
         const HANS: Script = Script::from_bytes(*b"Hans");
-        let key = key.into();
-        let script = key.script();
-        let font = create_fallback_font_for_text(script.sample()?, key.locale_str(), false)?;
-        let family_name = unsafe { font.family_name() };
-        if let Some(family) = self.name_map.get(&family_name.to_string()) {
-            return Some(family.id());
+        let family_name = self.fallback_for_text(script::sample(script)?, language)?;
+        if let Some(family) = catalog.family_index(&family_name) {
+            return Some(family);
         }
         // HACK: if we don't have a usable PingFangUI due to our inability
         // to render hvgl outlines then try another font
@@ -83,16 +76,31 @@ impl SystemFonts {
             HANT => "Heiti TC",
             _ => return None,
         };
-        self.name_map.get(name).map(|family| family.id())
+        catalog.family_index(name)
+    }
+
+    pub(crate) fn fallback_for_text(
+        &self,
+        text: &str,
+        language: Option<Language>,
+    ) -> Option<String> {
+        if text.is_empty() {
+            return None;
+        }
+        let locale = language.as_ref().map(Language::as_str);
+        let font = create_fallback_font_for_text(text, locale, false)?;
+        let family_name = unsafe { font.family_name() };
+        Some(family_name.to_string())
     }
 }
 
 /// Discover system fonts by combining CoreText enumeration with a directory scan of all
 /// Library/Fonts paths, then index them through the shared scan pipeline.
-fn scan_system_fonts() -> Option<scan::ScannedCollection> {
+fn scan_system_fonts() -> Option<Vec<DiscoveredFace>> {
     // SAFETY: Calls into CoreText. If anything fails we return None and use the fallback scan.
     let collection = unsafe { CTFontCollection::from_available_fonts(None) };
     let descriptors = unsafe { collection.matching_font_descriptors()? };
+    // SAFETY: Elements are `CTFontDescriptor`.
     let descriptors: CFRetained<CFArray<CTFontDescriptor>> =
         unsafe { CFRetained::cast_unchecked(descriptors) };
 
@@ -135,7 +143,9 @@ fn scan_system_fonts() -> Option<scan::ScannedCollection> {
         return None;
     }
 
-    Some(scan::ScannedCollection::from_paths(paths.iter(), 0))
+    let mut faces = Vec::new();
+    scan::scan_paths(paths.iter(), &mut faces);
+    Some(faces)
 }
 
 fn library_font_files() -> Vec<PathBuf> {
