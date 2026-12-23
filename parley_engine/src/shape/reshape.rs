@@ -9,6 +9,7 @@ use core::{mem, ops::Range};
 
 use alloc::{string::String, vec::Vec};
 use harfrust::ShapeOptions as HarfShapeOptions;
+use parlance::FontFeature;
 
 use crate::{
     Glyph, ShapedRun, ShapedSlice, ShapedText,
@@ -350,10 +351,7 @@ impl FragmentCache {
     fn find(&self, chars: (u32, u32), edits: [Option<Edit<'_>>; 2]) -> Option<usize> {
         self.slots.iter().position(|slot| {
             slot.chars == Some(chars)
-                && (slot.edits.iter().zip(edits)).all(|((replaced, inserted), edit)| {
-                    *replaced == edit.map(Edit::replaced_chars)
-                        && inserted == edit.map_or("", |edit| edit.inserted)
-                })
+                && (slot.edits.iter().zip(edits)).all(|(cached, edit)| cached.matches(edit))
         })
     }
 }
@@ -362,18 +360,63 @@ impl FragmentCache {
 struct CachedFragment {
     /// The characters `fragment` was shaped from, or `None` for an empty slot.
     chars: Option<(u32, u32)>,
-    /// The replaced character count and inserted text of the edits `fragment` was shaped with.
-    edits: [(Option<u32>, String); 2],
+    /// The edits `fragment` was shaped with.
+    edits: [CachedEdit; 2],
     /// The fragment, as the only run.
     fragment: ReshapedText,
+}
+
+#[derive(Debug, Default)]
+struct CachedEdit {
+    replaced: Option<u32>,
+    inserted: String,
+    feature_chars: Option<u32>,
+    features: Vec<FontFeature>,
+}
+
+impl CachedEdit {
+    fn matches(&self, edit: Option<Edit<'_>>) -> bool {
+        match edit {
+            None => self.replaced.is_none() && self.feature_chars.is_none(),
+            Some(Edit::Text {
+                replaced_chars,
+                inserted,
+            }) => self.replaced == Some(replaced_chars) && self.inserted == inserted,
+            Some(Edit::Features { chars, features }) => {
+                self.feature_chars == Some(chars) && self.features == features
+            }
+        }
+    }
+
+    fn set(&mut self, edit: Option<Edit<'_>>) {
+        self.replaced = None;
+        self.feature_chars = None;
+        match edit {
+            None => {}
+            Some(Edit::Text {
+                replaced_chars,
+                inserted,
+            }) => {
+                self.replaced = Some(replaced_chars);
+                self.inserted.clear();
+                self.inserted.push_str(inserted);
+            }
+            Some(Edit::Features { chars, features }) => {
+                self.feature_chars = Some(chars);
+                self.features.clear();
+                self.features.extend_from_slice(features);
+            }
+        }
+    }
 }
 
 /// Reshapes lines of a [`ShapedText`].
 ///
 /// Breaking shaped text into lines can require its glyphs to change. For example, a font may shape
 /// the Latin character sequence "ffi" into a ligature, and breaking somewhere in that ligature
-/// breaks it up. Furthermore, you may want to insert hyphens or perform replacements near the edge:
-/// e.g., the Dutch word "skiën" once broken could be written as "ski-en" (see [`Edit`]).
+/// breaks it up. Furthermore, you may want to insert hyphens, perform replacements, or override
+/// font features near the edge: e.g., the Dutch word "skiën" once broken could be written as
+/// "ski-en" (see [`Edit`]).
 ///
 /// You can use this as follows.
 ///
@@ -392,11 +435,11 @@ struct CachedFragment {
 /// # Advances
 ///
 /// Reshaping can change the shaped advances. For example, a kerned "VA" broken in the middle will
-/// drop the kerning once reshaped, and [`Edit`]s can replace text. The reshaper returns advance
-/// deltas, which are the change in advance due to reshaping. These are relative to a line's source
-/// advance: the summed advance of the source shaped clusters whose first character is on the line.
-/// If, e.g., "ffi" ligated into a single source shaped cluster, its whole advance is counted on the
-/// line the first "f" is on.
+/// drop the kerning once reshaped, and [`Edit`]s can replace text or override font features. The
+/// reshaper returns advance deltas, which are the change in advance due to reshaping. These are
+/// relative to a line's source advance: the summed advance of the source shaped clusters whose
+/// first character is on the line. If, e.g., "ffi" ligated into a single source shaped cluster, its
+/// whole advance is counted on the line the first "f" is on.
 ///
 /// [`LineStart::advance_delta`] and [`LineEnd::advance_delta`] sum to
 /// [`PendingLine::advance_delta`], unless the line is so short that its reshaped start and end
@@ -469,7 +512,8 @@ impl Reshaper {
     ///
     /// # Panics
     ///
-    /// Panics if `edit` replaces characters past the end of the [`ShapedRun`] at the line's edge.
+    /// Panics if `edit` replaces characters or applies features past the end of the [`ShapedRun`]
+    /// at the line's edge.
     #[inline]
     pub fn measure_start<'a, 'e>(
         &'a mut self,
@@ -495,8 +539,8 @@ impl Reshaper {
     ///
     /// # Panics
     ///
-    /// Panics if `edit` replaces characters before the start of the [`ShapedRun`] at the line's
-    /// edge.
+    /// Panics if `edit` replaces characters or applies features before the start of the
+    /// [`ShapedRun`] at the line's edge.
     #[inline]
     pub fn measure_end<'e>(
         &mut self,
@@ -514,15 +558,14 @@ impl Reshaper {
     /// Store the resulting line using [`Self::push_line`].
     ///
     /// `end` must not be before `start`. If the line is so short that its reshaped start and end
-    /// overlap, the whole line is reshaped as one piece. An empty line drops the edits, as it has
-    /// no characters for inserted text to attach to.
+    /// overlap, the whole line is reshaped as one piece. An empty line ignores both edits.
     ///
     /// The line is not necessarily [exact](Self#exactness).
     ///
     /// # Panics
     ///
-    /// Panics if the characters replaced by the line's two edits overlap, or one edit replaces more
-    /// characters than the line has (unless the line is empty, in which case the edits are
+    /// Panics if the line's two edits overlap, or one edit changes more characters
+    /// than the line has (unless the line is empty, in which case the edits are
     /// dropped).
     #[inline]
     pub fn line<'e>(
@@ -720,7 +763,7 @@ impl Reshaper {
                 // The edit may kern or join with the neighboring unchanged character, so at the
                 // very least that neighbor is included in the reshaped fragment.
                 Some(edit) => run_clusters.partition_point(|cluster| {
-                    cluster.chars_range().start <= line_start_char + edit.replaced_chars()
+                    cluster.chars_range().start <= line_start_char + edit.affected_chars()
                 }),
             };
 
@@ -874,7 +917,7 @@ impl Reshaper {
                 Some(edit) => run_clusters
                     .partition_point(|cluster| {
                         cluster.chars_range().start
-                            < line_end_char.saturating_sub(edit.replaced_chars())
+                            < line_end_char.saturating_sub(edit.affected_chars())
                     })
                     .saturating_sub(1),
             };
@@ -1049,10 +1092,8 @@ impl Reshaper {
                 let cached = &mut self.cache.slots[slot];
                 cached.fragment = reshaped_fragment;
                 cached.chars = Some(fragment.chars);
-                for ((replaced, inserted), edit) in cached.edits.iter_mut().zip(edits) {
-                    *replaced = edit.map(Edit::replaced_chars);
-                    inserted.clear();
-                    inserted.push_str(edit.map_or("", |edit| edit.inserted));
+                for (cached_edit, edit) in cached.edits.iter_mut().zip(edits) {
+                    cached_edit.set(edit);
                 }
                 slot
             }
@@ -1080,12 +1121,15 @@ impl Reshaper {
         let run = &shaped.runs()[run_index as usize];
         let char_count = chars.len() as u32;
 
-        let start_num_chars_replaced = start_edit.map_or(0, Edit::replaced_chars);
-        let end_num_chars_replaced = end_edit.map_or(0, Edit::replaced_chars);
+        let start_count = start_edit.map_or(0, Edit::affected_chars);
+        let end_count = end_edit.map_or(0, Edit::affected_chars);
         assert!(
-            start_num_chars_replaced + end_num_chars_replaced <= char_count,
+            start_count <= char_count && end_count <= char_count - start_count,
             "the edits must lie in the run and must not overlap"
         );
+
+        let start_num_chars_replaced = start_edit.map_or(0, Edit::replaced_chars);
+        let end_num_chars_replaced = end_edit.map_or(0, Edit::replaced_chars);
 
         let characters = shaped.characters();
         let bytes = characters[chars.start as usize].text_byte_start as usize
@@ -1094,8 +1138,8 @@ impl Reshaper {
         self.buffer.clear();
 
         // Fill the characters into the `HarfRust` buffer with the start and end edits applied.
-        if let Some(edit) = start_edit {
-            edit.inserted()
+        if let Some(Edit::Text { inserted, .. }) = start_edit {
+            inserted
                 .chars()
                 .for_each(|ch| self.buffer.push(ch.into(), 0));
         }
@@ -1107,9 +1151,9 @@ impl Reshaper {
         {
             self.buffer.push(ch.into(), cluster_value);
         }
-        if let Some(edit) = end_edit {
+        if let Some(Edit::Text { inserted, .. }) = end_edit {
             let cluster_value = char_count - end_num_chars_replaced.max(1);
-            edit.inserted
+            inserted
                 .chars()
                 .for_each(|ch| self.buffer.push(ch.into(), cluster_value));
         }
@@ -1133,7 +1177,32 @@ impl Reshaper {
                         ..f
                     }),
             );
-
+        for (edit, from_end) in [(start_edit, false), (end_edit, true)] {
+            let Some(Edit::Features { chars, features }) = edit else {
+                continue;
+            };
+            if chars == 0 {
+                continue;
+            }
+            let (start, end) = if from_end {
+                // These ranges operate in the space of the `cluster` parameter to HarfRust's `Buffer::push`,
+                // so even though the character indices might have moved due to a 'Text' edit, these ranges are
+                // still in the correct .
+                // TODO: Use some marker (e.g. the high bit) on the post-reshape text so that features don't
+                // accidentally bleed into them/impact them/selection can know the association back to source text?
+                (char_count - chars, char_count)
+            } else {
+                (0, chars)
+            };
+            // We apply these *after* the feature from the source run so they overwrite.
+            self.features
+                .extend(features.iter().map(|feature| harfrust::Feature {
+                    tag: harfrust::Tag::new(&feature.tag.to_bytes()),
+                    value: u32::from(feature.value),
+                    start,
+                    end,
+                }));
+        }
         let font_unit_scale = self.shape_like_run(shaped, run);
         let (shaped_clusters_range, glyphs_range) = push_glyph_buffer(
             &mut reshaped.shaped_clusters,
@@ -1238,60 +1307,73 @@ impl Reshaper {
 
 /// An edit made to one edge of a line.
 ///
-/// This replaces the characters at that edge by other text.
+/// These can either replace [text](Self::Text) or update [OpenType features](`Self::Features`).
+/// These two kinds of `Edit` are currently mutually exclusive at an edge (hence the enum
+/// representation), because we haven't worked out what the coordinate space for these would be.
+/// Please contact us on Zulip if you have a use case for combining the two, so that we can design
+/// the future API with your use case in mind.
 ///
-/// - In Dutch, "skiën" written with hyphenation can become "ski-en". The first line ends with
-///   `Edit::new(0, "-")`, and the second line starts with `Edit::new(1, "e")`.
-/// - In Norwegian, "bussjåfør" can become "buss-sjåfør". The first line ends with
-///   `Edit::new(0, "-")`, and the second line starts with `Edit::new(0, "s")`.
+/// Character counts are measured in source characters (Unicode scalar values) inward from the
+/// line's logical edge. These must lie in the [`ShapedRun`] at that edge of the line.
 ///
-/// Note that inserted text is shaped with the font of the [`ShapedRun`] at that edge, without font
-/// fallback. The glyphs of the inserted text belong to the logically first replaced character, or,
-/// if no characters are replaced, to the character at the line's edge.
+/// For an edit at the line's logical start, the edited characters are the line's first
+/// characters. For an edit at a line's logical end, these are the line's last characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Edit<'a> {
-    /// The number of source characters dropped and replaced by [`Self::inserted`].
+pub enum Edit<'a> {
+    /// Replace text at the edge, for example when hyphenating a word.
     ///
-    /// This number can be zero if no source text is dropped or substituted, so in particular this
-    /// is also zero if characters were only inserted.
-    replaced_chars: u32,
-
-    /// The inserted text.
+    /// - In Dutch, "skiën" can become "ski-en". The first line ends with
+    ///   `Edit::Text { replaced_chars: 0, inserted: "-" }`, and the second starts with
+    ///   `Edit::Text { replaced_chars: 1, inserted: "e" }`.
+    /// - In Norwegian, "bussjåfør" can become "buss-sjåfør". The first line ends with
+    ///   `Edit::Text { replaced_chars: 0, inserted: "-" }`, and the second starts with
+    ///   `Edit::Text { replaced_chars: 0, inserted: "s" }`.
     ///
-    /// Inserted text takes the character index of the logically-first replaced character. If there
-    /// are no replaced characters, it attaches to the character at the edge. For a line spanning
-    /// character indices `[p, q)` this is `p` for the start, and `q - max(replaced_chars, 1)` for
-    /// the end.
-    inserted: &'a str,
-}
-
-impl<'a> Edit<'a> {
-    /// Replace the `replaced_chars` source characters at the line's edge by `inserted`.
+    /// Note that inserted text is shaped with the font of the [`ShapedRun`] at that edge, without font
+    /// fallback. The glyphs of the inserted text belong to the logically first replaced character.
     ///
-    /// The replaced characters must lie in the [`ShapedRun`] at that edge of the line.
-    ///
-    /// For an edit at the line's logical start, the replaced characters are the line's first
-    /// characters. For an edit at a line's logical end, these are the line's last characters.
     /// `replaced_chars` may be zero, in which case `inserted` is only inserted. With an empty
     /// `inserted`, the characters are only dropped.
-    #[inline(always)]
-    pub const fn new(replaced_chars: u32, inserted: &'a str) -> Self {
-        Self {
-            replaced_chars,
-            inserted,
+    Text {
+        /// The number of source characters dropped and replaced by [`Self::inserted`].
+        ///
+        /// This number can be zero if no source text is dropped or substituted, so in particular this
+        /// is also zero if characters were only inserted.
+        replaced_chars: u32,
+        /// The inserted text.
+        ///
+        /// Inserted text takes the character index of the logically-first replaced character. If there
+        /// are no replaced characters, it attaches to the character at the edge. For a line spanning
+        /// character indices `[p, q)` this is `p` for the start, and `q - max(replaced_chars, 1)` for
+        /// the end.
+        ///
+        /// Currently, this text also inherits any [`FontFeature`]s which apply to that character, but
+        /// these semantics are far from settled.
+        inserted: &'a str,
+    },
+    /// Apply OpenType feature overrides without changing the text, for example to apply or
+    /// suppress `halt` for CSS `text-spacing-trim`.
+    Features {
+        /// The number of source characters at the edge to apply the features to.
+        chars: u32,
+        /// Font features applied on top of the run's initial features..
+        features: &'a [FontFeature],
+    },
+}
+
+impl Edit<'_> {
+    fn replaced_chars(self) -> u32 {
+        match self {
+            Self::Text { replaced_chars, .. } => replaced_chars,
+            Self::Features { .. } => 0,
         }
     }
 
-    /// The number of characters replaced by this [`Edit`].
-    #[inline(always)]
-    pub fn replaced_chars(self) -> u32 {
-        self.replaced_chars
-    }
-
-    /// The characters inserted by this [`Edit`].
-    #[inline(always)]
-    pub fn inserted(&self) -> &'a str {
-        self.inserted
+    fn affected_chars(self) -> u32 {
+        match self {
+            Self::Text { replaced_chars, .. } => replaced_chars,
+            Self::Features { chars, .. } => chars,
+        }
     }
 }
 
@@ -1299,7 +1381,7 @@ impl<'a> Edit<'a> {
 mod tests {
     use alloc::vec::Vec;
 
-    use super::{Edit, Range, ReshapedLine, ReshapedText, Reshaper};
+    use super::{Edit, FontFeature, Range, ReshapedLine, ReshapedText, Reshaper};
     use crate::{Glyph, ShapedSlice, ShapedText, shape::shaped_text::tests::*};
 
     type Cluster = (Range<u32>, f32, Vec<Glyph>);
@@ -1348,6 +1430,13 @@ mod tests {
         result
     }
 
+    fn text_edit(replaced_chars: u32, inserted: &str) -> Edit<'_> {
+        Edit::Text {
+            replaced_chars,
+            inserted,
+        }
+    }
+
     #[test]
     fn reshaped_lines() {
         // The following font selector attempts to shape 'س' with Roboto to split the Arabic text
@@ -1366,7 +1455,7 @@ mod tests {
             let len = u32::try_from(chars.len()).unwrap();
 
             // An edit where the character is replaced by itself.
-            let same = |i: u32| Edit::new(1, &text[chars[i as usize].text_byte_range()]);
+            let same = |i: u32| text_edit(1, &text[chars[i as usize].text_byte_range()]);
 
             reshaper.clear();
             let mut out = ReshapedText::new();
@@ -1379,14 +1468,23 @@ mod tests {
                         .map(|c| c.advance)
                         .sum();
                     let none = [None; 2];
-                    let insert = [Some(Edit::new(0, "s")), Some(Edit::new(0, "-"))];
+                    let insert = [Some(text_edit(0, "s")), Some(text_edit(0, "-"))];
+                    let smcp = [FontFeature::new(parlance::Tag::new(b"smcp"), 1)];
+                    let feature = [Some(Edit::Features {
+                        chars: 1,
+                        features: &smcp,
+                    }); 2];
                     // Replacing a character by itself is no edit at all (and empty lines drop their
                     // edits).
                     let same = [Some(same(p.min(len - 1))), Some(same(q.max(1) - 1))];
-                    for (edits, equivalent_edits) in [(none, none), (insert, insert), (same, none)]
-                    {
-                        let replaced = edits.map(|edit| edit.map_or(0, Edit::replaced_chars));
-                        if p < q && replaced[0] + replaced[1] > q - p {
+                    for (edits, equivalent_edits) in [
+                        (none, none),
+                        (insert, insert),
+                        (feature, feature),
+                        (same, none),
+                    ] {
+                        let affected = edits.map(|edit| edit.map_or(0, Edit::affected_chars));
+                        if p < q && affected[0] + affected[1] > q - p {
                             continue;
                         }
                         let whole = reshape_whole(text, &shaped, p..q, equivalent_edits);
@@ -1461,13 +1559,15 @@ mod tests {
         // Global 4..7 is 2..5 within the second run. Only its first x is small caps.
         let mut out = ReshapedText::new();
         let mut reshaper = Reshaper::default();
+        let glyph_ids = |out: &ReshapedText, run| -> Vec<_> {
+            let slice = out.run_slice(&shaped, run);
+            slice
+                .shaped_clusters_range()
+                .flat_map(|i| slice.shaped_cluster_glyphs(i).map(|g| g.id))
+                .collect()
+        };
         let run = reshaper.reshape(text, &shaped, 1, 4..7, None, None, &mut out);
-        let slice = out.run_slice(&shaped, run);
-        let ids: Vec<_> = slice
-            .shaped_clusters_range()
-            .flat_map(|i| slice.shaped_cluster_glyphs(i).map(|g| g.id))
-            .collect();
-        assert_eq!(ids, [small, normal, normal]);
+        assert_eq!(glyph_ids(&out, run), [small, normal, normal]);
 
         // Past the small-caps span, the feature stays in the plan key but affects no glyphs.
         let run = reshaper.reshape(text, &shaped, 1, 5..7, None, None, &mut out);
@@ -1481,5 +1581,15 @@ mod tests {
             }]
         );
         assert_eq!(first_glyph(out.run_slice(&shaped, run)), normal);
+
+        let insert = Some(text_edit(0, "x"));
+        let on = Some(Edit::Features {
+            chars: 1,
+            features: &[small_caps.feature],
+        });
+        let run = reshaper.reshape(text, &shaped, 1, 5..7, insert, on, &mut out);
+        assert_eq!(glyph_ids(&out, run), [normal, normal, small]);
+        let run = reshaper.reshape(text, &shaped, 1, 5..7, on, insert, &mut out);
+        assert_eq!(glyph_ids(&out, run), [small, normal, normal]);
     }
 }
