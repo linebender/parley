@@ -37,4 +37,11 @@ impl GenericFamilyMap {
     ) {
         self.map[generic as usize].extend(families);
     }
+
+    /// Removes the family from all generic families.
+    pub(crate) fn remove_family(&mut self, id: FamilyId) {
+        for families in &mut self.map {
+            families.retain(|family| *family != id);
+        }
+    }
 }

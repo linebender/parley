@@ -560,6 +560,7 @@ impl Inner {
     ///
     /// Returns the family if it was removed. System families can't be removed.
     fn unregister_family(&mut self, id: FamilyId) -> Option<FamilyInfo> {
+        self.fallback_cache.reset();
         Arc::make_mut(&mut self.data).unregister_family(id)
     }
 
@@ -889,6 +890,8 @@ impl CommonData {
     fn unregister_family(&mut self, id: FamilyId) -> Option<FamilyInfo> {
         let family = self.families.remove(&id)?;
         self.family_names.remove(id);
+        self.generic_families.remove_family(id);
+        self.fallbacks.remove_family(id);
         Some(family)
     }
 }
