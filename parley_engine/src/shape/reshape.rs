@@ -1187,7 +1187,7 @@ impl Reshaper {
             let (start, end) = if from_end {
                 // These ranges operate in the space of the `cluster` parameter to HarfRust's `Buffer::push`,
                 // so even though the character indices might have moved due to a 'Text' edit, these ranges are
-                // still in the correct .
+                // still in the correct coordinate space.
                 // TODO: Use some marker (e.g. the high bit) on the post-reshape text so that features don't
                 // accidentally bleed into them/impact them/selection can know the association back to source text?
                 (char_count - chars, char_count)
@@ -1356,7 +1356,7 @@ pub enum Edit<'a> {
     Features {
         /// The number of source characters at the edge to apply the features to.
         chars: u32,
-        /// Font features applied on top of the run's initial features..
+        /// Font features applied on top of the run's initial features.
         features: &'a [FontFeature],
     },
 }
