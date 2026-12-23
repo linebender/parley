@@ -1342,7 +1342,7 @@ pub enum Edit<'a> {
     /// `replaced_chars` may be zero, in which case `inserted` is only inserted. With an empty
     /// `inserted`, the characters are only dropped.
     Text {
-        /// The number of source characters dropped and replaced by [`Self::inserted`].
+        /// The number of source characters dropped and replaced with [`inserted`](Edit::Text::inserted).
         ///
         /// This number can be zero if no source text is dropped or substituted, so in particular this
         /// is also zero if characters were only inserted.
