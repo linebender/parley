@@ -16,10 +16,8 @@ pub struct FamilyId(u64);
 
 impl FamilyId {
     /// Creates a new unique identifier.
-    #[allow(clippy::new_without_default)]
-    pub fn new() -> Self {
-        /// Make sure this is larger than the largest generic family id.
-        static ID_COUNTER: AtomicCounter = AtomicCounter::new(64);
+    pub(crate) fn new() -> Self {
+        static ID_COUNTER: AtomicCounter = AtomicCounter::new(0);
         #[allow(clippy::useless_conversion, reason = "Not useless on 32-bit platforms")]
         Self(ID_COUNTER.fetch_add(1, Ordering::Relaxed).into())
     }
