@@ -815,11 +815,9 @@ impl CommonData {
     fn load_fonts_from_paths(&mut self, paths: impl IntoIterator<Item = impl AsRef<Path>>) {
         let mut families: HashMap<FamilyId, (FamilyName, Vec<FontInfo>)> = HashMap::default();
         let mut scratch_family_name = String::default();
+        let mut sources = crate::source::SourcePathMap::default();
         crate::scan::scan_paths(paths, 16, |scanned_font| {
-            let source = SourceInfo {
-                id: SourceId::new(),
-                kind: SourceKind::Path(Arc::from(scanned_font.path.unwrap())),
-            };
+            let source = sources.get_or_insert(scanned_font.path.unwrap());
 
             // `scan_paths` invokes this callback once per face (each face of a
             // collection is reported separately), so register exactly this font.
