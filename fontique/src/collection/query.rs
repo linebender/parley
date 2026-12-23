@@ -306,8 +306,8 @@ impl DeferredFont<'_> {
 pub struct QueryFont {
     /// Unique identifier of the font.
     pub id: FontId,
-    /// Family identifier and index of the font in the family font list.
-    pub family: (FamilyId, usize),
+    /// Unique identifier of the font's family.
+    pub family_id: FamilyId,
     /// Blob containing the font data.
     pub blob: Blob<u8>,
     /// Index of a font in a font collection (`ttc`) file.
@@ -370,7 +370,7 @@ impl CachedQueryCandidate {
             family_index: index,
             font: Some(QueryFont {
                 id: font_info.id(),
-                family: (family.id(), index),
+                family_id: family.id(),
                 blob: font_info.load(Some(source_cache))?,
                 index: font_info.index(),
                 synthesis: font_info.synthesis(
@@ -568,14 +568,14 @@ mod tests {
             weight: Some(FontWeight::BOLD),
             ..Default::default()
         };
-        collection.register_fonts(roboto.clone(), Some(info));
+        let loaded = collection.register_fonts(roboto.clone(), Some(info))[0].1[0].id();
         let (_, any) = collection.register_deferred_font("f", info);
         let range = UnicodeRangeSet::new([0x30..=0x39, 0x660..=0x669]);
         info.unicode_range = Some(&range);
         let (_, digits) = collection.register_deferred_font("f", info);
         let (_, failed) = collection.register_deferred_font("f", info);
 
-        // Returns the index of the font to use for `ch`, and the fonts requested for it.
+        // Returns the font to use for `ch`, and the fonts requested for it.
         let mut source_cache = SourceCache::default();
         let mut select = |collection: &mut Collection, ch| {
             let mut query = collection.query(&mut source_cache);
@@ -584,7 +584,7 @@ mod tests {
             let mut deferred = Vec::new();
             query.matches_with(|font| match font {
                 QueryCandidate::Font(font) if font.in_unicode_range(ch) => {
-                    used = Some(font.family.1);
+                    used = Some(font.id);
                     QueryStatus::Stop
                 }
                 QueryCandidate::Deferred(font) if font.in_unicode_range(ch) => {
@@ -604,21 +604,24 @@ mod tests {
         // A deferred font is yielded in its place, until it is unregistered.
         assert_eq!(
             select(&mut collection, '1'),
-            (Some(3), vec![any, digits, failed])
+            (Some(loaded), vec![any, digits, failed])
         );
         assert!(collection.unregister_font(failed) && !collection.unregister_font(failed));
-        assert_eq!(select(&mut collection, '1'), (Some(2), vec![any, digits]));
+        assert_eq!(
+            select(&mut collection, '1'),
+            (Some(loaded), vec![any, digits])
+        );
         // A supplied font takes its place, with the attributes and range it was registered with.
         assert!(!collection.supply_deferred_font(any, roboto.clone(), 1));
         assert!(collection.supply_deferred_font(any, roboto.clone(), 0));
         assert!(!collection.supply_deferred_font(any, roboto.clone(), 0));
-        assert_eq!(select(&mut collection, '1'), (Some(1), vec![digits]));
+        assert_eq!(select(&mut collection, '1'), (Some(any), vec![digits]));
         assert!(collection.supply_deferred_font(digits, roboto.clone(), 0));
-        assert_eq!(select(&mut collection, '1'), (Some(0), vec![]));
-        assert_eq!(select(&mut collection, 'a'), (Some(1), vec![]));
+        assert_eq!(select(&mut collection, '1'), (Some(digits), vec![]));
+        assert_eq!(select(&mut collection, 'a'), (Some(any), vec![]));
         // A supplied font keeps its identifier.
         assert!(collection.unregister_font(digits));
-        assert_eq!(select(&mut collection, 'a'), (Some(0), vec![]));
+        assert_eq!(select(&mut collection, 'a'), (Some(any), vec![]));
         // A font that is supplied while its request is queued is no longer requested.
         let (_, late) = collection.register_deferred_font("f", FontInfoOverride::default());
         let mut query = collection.query(&mut source_cache);
