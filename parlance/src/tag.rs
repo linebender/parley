@@ -109,7 +109,7 @@ impl fmt::Display for ParseSettingsError {
 impl core::error::Error for ParseSettingsError {}
 
 /// OpenType font feature setting (tag + `u16` value).
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct FontFeature {
     /// The OpenType tag for this setting.
     pub tag: Tag,
