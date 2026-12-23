@@ -62,6 +62,9 @@ impl Default for CollectionOptions {
 }
 
 /// Collection of fonts.
+///
+/// Fonts are grouped by family name. Families from registered fonts shadow system families with the
+/// same name (ignoring case).
 #[derive(Clone)]
 pub struct Collection {
     inner: Inner,
