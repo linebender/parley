@@ -367,9 +367,16 @@ struct CachedFragment {
 }
 
 #[derive(Debug, Default)]
+/// An owned version of `Edit`, with reusable allocations.
+///
+/// Currently, as `Edit` is an enum, the `replaced` and `feature_chars` fields
+/// are mutually exclusive. Whichever is `Some` is the variant of `Edit` this
+/// `CachedEdit` stores.
 struct CachedEdit {
+    /// This edit's [`Edit::Text::replaced_chars`].
     replaced: Option<u32>,
     inserted: String,
+    /// This edit's [`Edit::Features::chars`].
     feature_chars: Option<u32>,
     features: Vec<FontFeature>,
 }
