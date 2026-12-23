@@ -59,6 +59,23 @@ impl FallbackMap {
         self.set_or_append(key, families, false)
     }
 
+    /// Removes the family from the fallbacks of all scripts and languages.
+    pub(crate) fn remove_family(&mut self, id: FamilyId) {
+        let emptied = |families: &mut FamilyList| {
+            // TODO: currently it's possible for a `(script, language)` fallback pair to explicitly
+            // have no families, set by the user. Those then don't fall back to the system. Keep
+            // those around for now, but remove fallback pairs that became newly empty because of
+            // removing this family.
+            let len = families.len();
+            families.retain(|family| *family != id);
+            families.is_empty() && len != 0
+        };
+        for script in self.fallbacks.values_mut() {
+            script.default.take_if(emptied);
+            script.others.retain_mut(|(_, families)| !emptied(families));
+        }
+    }
+
     fn set_or_append(
         &mut self,
         key: impl Into<FallbackKey>,

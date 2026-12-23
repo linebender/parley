@@ -516,7 +516,6 @@ mod tests {
 
         // One family of two fonts: an unrestricted one, and a later one for digits.
         let mut collection = Collection::new(CollectionOptions {
-            shared: false,
             system_fonts: false,
         });
         let digits = UnicodeRangeSet::new([0x35..=0x39, 0x30..=0x35, 0x32..=0x33, 0x660..=0x669]);
@@ -559,7 +558,6 @@ mod tests {
 
         // One family, checked in this order: `failed`, `digits`, `any` (all deferred), Roboto.
         let mut collection = Collection::new(CollectionOptions {
-            shared: false,
             system_fonts: false,
         });
         let roboto = Blob::from(ROBOTO.to_vec());
@@ -639,7 +637,6 @@ mod tests {
 
         // Two regular fonts that only their identifiers tell apart, and a bold one.
         let mut collection = Collection::new(CollectionOptions {
-            shared: true,
             system_fonts: false,
         });
         let ids = [FontWeight::NORMAL, FontWeight::NORMAL, FontWeight::BOLD].map(|weight| {
@@ -653,9 +650,10 @@ mod tests {
         });
 
         // A bold query yields the bold font and then the default font of the family. That is
-        // the later regular font, until it is unregistered through another handle.
+        // the later regular font, until it is unregistered.
         let mut other = collection.clone();
-        for (default, unregistered) in [(ids[1], true), (ids[0], false)] {
+        assert!(collection.unregister_font(ids[1]) && !collection.unregister_font(ids[1]));
+        for (collection, default) in [(&mut collection, ids[0]), (&mut other, ids[1])] {
             let mut source_cache = SourceCache::default();
             let mut query = collection.query(&mut source_cache);
             query.set_families(["Ids"]);
@@ -672,7 +670,6 @@ mod tests {
                 QueryStatus::Continue
             });
             assert_eq!(yielded, [ids[2], default]);
-            assert_eq!(other.unregister_font(ids[1]), unregistered);
         }
     }
 
@@ -687,5 +684,26 @@ mod tests {
         assert!(!collection.unregister_font(family.fonts()[0].id()));
         let fonts_after = collection.family(family.id()).unwrap().fonts().len();
         assert_eq!(fonts_after, family.fonts().len());
+    }
+
+    #[cfg(feature = "system")]
+    #[test]
+    fn registered_families_shadow_system_families() {
+        use crate::FontInfoOverride;
+        use alloc::string::String;
+
+        let mut collection = Collection::default();
+        let Some(system) = collection.family_ids().next() else {
+            return;
+        };
+        let name = String::from(collection.family_name(system).unwrap());
+
+        let (family, font) = collection.register_deferred_font(&name, FontInfoOverride::default());
+        assert_eq!(collection.family_id(&name), Some(family));
+        // The family keeps hiding the system's, even when it has no fonts left.
+        assert!(collection.unregister_font(font));
+        assert_eq!(collection.family_id(&name), Some(family));
+        assert!(collection.unregister_family(family));
+        assert_eq!(collection.family_id(&name), Some(system));
     }
 }

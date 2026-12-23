@@ -21,30 +21,19 @@ use super::{
     generic::GenericFamilyMap,
     source::{SourceId, SourceInfo, SourceKind},
 };
-use crate::{AtomicCounter, CounterInt};
 use alloc::{string::String, sync::Arc, vec, vec::Vec};
 use hashbrown::{HashMap, HashSet};
 use read_fonts::types::NameId;
 #[cfg(feature = "std")]
 use std::path::Path;
-#[cfg(feature = "std")]
-use std::sync::{Mutex, atomic::Ordering};
+#[cfg(feature = "system")]
+use std::sync::{Mutex, OnceLock};
 
-type FamilyMap = HashMap<FamilyId, Option<FamilyInfo>>;
+type FamilyMap = HashMap<FamilyId, FamilyInfo>;
 
 /// Options for a [font collection](Collection).
 #[derive(Copy, Clone, Debug)]
 pub struct CollectionOptions {
-    /// If true, the font collection will use a secondary shared store
-    /// guaranteeing that any changes to the collection will be
-    /// visible to all clones.
-    ///
-    /// If the font collection will be used by a single thread, this is
-    /// pure overhead and should be disabled.
-    ///
-    /// The default value is `false`.
-    pub shared: bool,
-
     /// If true, the font collection will provide access to system fonts
     /// using platform specific APIs.
     ///
@@ -54,14 +43,14 @@ pub struct CollectionOptions {
 
 impl Default for CollectionOptions {
     fn default() -> Self {
-        Self {
-            shared: false,
-            system_fonts: true,
-        }
+        Self { system_fonts: true }
     }
 }
 
 /// Collection of fonts.
+///
+/// Cloning collections is cheap. Clones share system fonts and registered fonts, but changes to one
+/// are not seen by the other. The first change after a clone is more expensive.
 #[derive(Clone)]
 pub struct Collection {
     inner: Inner,
@@ -88,12 +77,6 @@ impl Collection {
         }
     }
 
-    /// Converts an unshared collection into a shared collection
-    #[cfg(feature = "std")]
-    pub fn make_shared(&mut self) {
-        self.inner.make_shared();
-    }
-
     /// Load system fonts. If system fonts are already loaded then this does nothing.
     pub fn load_system_fonts(&mut self) {
         if self.inner.system.is_none() {
@@ -111,7 +94,7 @@ impl Collection {
     ///
     /// If `fontique` was compiled with the `"system"` feature, then it will
     /// include system fonts after the registered fonts.
-    pub fn family_names(&mut self) -> impl Iterator<Item = &str> + '_ + Clone {
+    pub fn family_names(&self) -> impl Iterator<Item = &str> + '_ + Clone {
         self.inner.family_names()
     }
 
@@ -119,34 +102,34 @@ impl Collection {
     ///
     /// If `fontique` was compiled with the `"system"` feature, then it will
     /// include system fonts after the registered fonts.
-    pub fn family_ids(&mut self) -> impl Iterator<Item = FamilyId> + '_ + Clone {
+    pub fn family_ids(&self) -> impl Iterator<Item = FamilyId> + '_ + Clone {
         self.inner.family_ids()
     }
 
     /// Returns the family identifier for the given family name.
-    pub fn family_id(&mut self, name: &str) -> Option<FamilyId> {
+    pub fn family_id(&self, name: &str) -> Option<FamilyId> {
         self.inner.family_id(name)
     }
 
     /// Returns the family name for the given family identifier.
-    pub fn family_name(&mut self, id: FamilyId) -> Option<&str> {
+    pub fn family_name(&self, id: FamilyId) -> Option<&str> {
         self.inner.family_name(id)
     }
 
     /// Returns the family object for the given family identifier.
-    pub fn family(&mut self, id: FamilyId) -> Option<FamilyInfo> {
+    pub fn family(&self, id: FamilyId) -> Option<FamilyInfo> {
         self.inner.family(id)
     }
 
     /// Returns the family object for the given name.
-    pub fn family_by_name(&mut self, name: &str) -> Option<FamilyInfo> {
+    pub fn family_by_name(&self, name: &str) -> Option<FamilyInfo> {
         self.inner.family_by_name(name)
     }
 
     /// Returns an iterator over the family identifiers for the given
     /// generic family.
     pub fn generic_families(
-        &mut self,
+        &self,
         family: GenericFamily,
     ) -> impl Iterator<Item = FamilyId> + '_ + Clone {
         self.inner.generic_families(family)
@@ -207,9 +190,9 @@ impl Collection {
     /// Registers a [`FontInfo`] in the family with the given `family_name`. The font keeps its
     /// [`FontInfo::id`].
     ///
-    /// This is an escape-hatch for keeping collections of several threads in sync without using
-    /// [`CollectionOptions::shared`]. Once our collection sharing has been improved this method
-    /// will likely be removed.
+    /// This is an escape-hatch for keeping collections of several threads in sync. Cloning a
+    /// [`Collection`] is cheap and also allows fonts to be shared, so this method will likely be
+    /// removed.
     ///
     /// Returns this collection's family identifier for the family. Returns `None` and does nothing
     /// if a font with the same identifier is already registered.
@@ -270,7 +253,11 @@ impl Collection {
     ///
     /// `index` selects the font to use if `data` is a font collection, and should be 0 otherwise.
     ///
-    /// Returns `false` if `id` is not a deferred font or if `data` has no usable font at `index`.
+    /// Note that the supplied data doesn't reach clones of the collection that hold the same font.
+    /// Either supply the font in each collection, or create new clones after supplying the font.
+    ///
+    /// Returns `false` if `id` is not a deferred font of this collection or if `data` has no usable
+    /// font at `index`.
     pub fn supply_deferred_font(&mut self, id: FontId, data: Blob<u8>, index: u32) -> bool {
         let supplied = self.inner.supply_deferred_font(id, data, index);
         if supplied {
@@ -285,8 +272,9 @@ impl Collection {
     /// Later queries can request the same fonts again, until their data is
     /// [supplied](Self::supply_deferred_font).
     ///
-    /// Requests are recorded per [`Collection`] handle, also for
-    /// [shared collections](CollectionOptions::shared).
+    /// Requests are recorded per [`Collection`], i.e., they're not shared between clones. Clones do
+    /// start with a copy of any requests that haven't been drained yet, so you may want to drain
+    /// them before cloning.
     pub fn drain_font_requests(&mut self) -> impl Iterator<Item = FontId> + '_ {
         self.font_requests.drain()
     }
@@ -295,9 +283,33 @@ impl Collection {
     /// [`Self::register_deferred_font`], for example because its data could not be fetched.
     ///
     /// Returns `true` if the font was removed, `false` otherwise. System fonts can't be removed.
+    ///
+    /// This doesn't remove the font's family, even if this was its last font. The family keeps
+    /// shadowing any system family with the same name. To remove the family, use
+    /// [`Self::unregister_family`]. This allows, e.g., to keep system families shadowed if
+    /// [deferred fonts](`Self::register_deferred_font`) fail to load, as per
+    /// [CSS Fonts 4 § 5.2][css-shadowing].
+    ///
+    /// [css-shadowing]: https://www.w3.org/TR/css-fonts-4/#font-style-matching
     pub fn unregister_font(&mut self, id: FontId) -> bool {
         self.font_requests.remove(&id);
         self.inner.unregister_font(id)
+    }
+
+    /// Unregisters the family with the given identifier, and all its fonts.
+    ///
+    /// The [`FamilyId`] isn't reused if fonts are later registered under the same name.
+    ///
+    /// Returns `true` if the family was removed, `false` otherwise. System families can't be
+    /// removed.
+    pub fn unregister_family(&mut self, id: FamilyId) -> bool {
+        let Some(family) = self.inner.unregister_family(id) else {
+            return false;
+        };
+        for font in family.fonts() {
+            self.font_requests.remove(&font.id());
+        }
+        true
     }
 
     /// Clears this collection. Un-registers all fonts previously registered via
@@ -318,49 +330,31 @@ impl Default for Collection {
 /// Collection of fonts.
 #[derive(Clone)]
 struct Inner {
-    system: Option<System>,
-    data: CommonData,
-    #[allow(unused)]
-    shared: Option<Arc<Shared>>,
-    #[allow(unused)]
-    shared_version: CounterInt,
+    system: Option<Arc<System>>,
+    data: Arc<CommonData>,
     fallback_cache: FallbackCache,
 }
 
 impl Inner {
     /// Creates a new collection with the given options.
     fn new(options: CollectionOptions) -> Self {
-        let system = options.system_fonts.then(System::new);
-        let shared = options.shared.then(|| Arc::new(Shared::default()));
         Self {
-            system,
-            data: CommonData::default(),
-            shared,
-            shared_version: 0,
+            system: options.system_fonts.then(|| Arc::new(System::new())),
+            data: Arc::default(),
             fallback_cache: FallbackCache::default(),
-        }
-    }
-
-    #[cfg(feature = "std")]
-    fn make_shared(&mut self) {
-        if self.shared.is_none() {
-            self.shared = Some(Arc::new(Shared {
-                data: Mutex::new(self.data.clone()),
-                version: AtomicCounter::new(self.shared_version),
-            }));
         }
     }
 
     /// Load system fonts. If system fonts are already loaded then they will be reloaded.
     fn load_system_fonts(&mut self) {
-        self.system = Some(System::new());
+        self.system = Some(Arc::new(System::new()));
+        self.fallback_cache.reset();
     }
 
     /// Returns an iterator over all available family names in the collection.
     ///
     /// This includes both system and registered fonts.
-    fn family_names(&mut self) -> impl Iterator<Item = &str> + '_ + Clone {
-        self.sync_shared();
+    fn family_names(&self) -> impl Iterator<Item = &str> + '_ + Clone {
         FamilyNames {
             ours: self.data.family_names.iter(),
             system: self.system.as_ref().map(|sys| sys.family_names.iter()),
@@ -371,8 +365,7 @@ impl Inner {
     /// Returns an iterator over all available family identifiers in the collection.
     ///
     /// This includes both system and registered fonts.
-    fn family_ids(&mut self) -> impl Iterator<Item = FamilyId> + '_ + Clone {
-        self.sync_shared();
+    fn family_ids(&self) -> impl Iterator<Item = FamilyId> + '_ + Clone {
         self.data.family_names.ids().chain(
             self.system
                 .as_ref()
@@ -383,8 +376,7 @@ impl Inner {
     }
 
     /// Returns the family identifier for the given family name.
-    fn family_id(&mut self, name: &str) -> Option<FamilyId> {
-        self.sync_shared();
+    fn family_id(&self, name: &str) -> Option<FamilyId> {
         self.data
             .family_names
             .get(name)
@@ -397,8 +389,7 @@ impl Inner {
     }
 
     /// Returns the family name for the given family identifier.
-    fn family_name(&mut self, id: FamilyId) -> Option<&str> {
-        self.sync_shared();
+    fn family_name(&self, id: FamilyId) -> Option<&str> {
         self.data
             .family_names
             .get_by_id(id)
@@ -411,28 +402,19 @@ impl Inner {
     }
 
     /// Returns the family object for the given family identifier.
-    fn family(&mut self, id: FamilyId) -> Option<FamilyInfo> {
-        self.sync_shared();
+    fn family(&self, id: FamilyId) -> Option<FamilyInfo> {
         if let Some(family) = self.data.families.get(&id) {
-            family.as_ref().cloned()
-        } else {
-            #[cfg(feature = "system")]
-            if let Some(system) = &self.system {
-                let family = system.fonts.lock().unwrap().family(id);
-                self.data.families.insert(id, family.clone());
-                family
-            } else {
-                None
-            }
-            #[cfg(not(feature = "system"))]
-            {
-                None
-            }
+            return Some(family.clone());
         }
+        #[cfg(feature = "system")]
+        if let Some(system) = &self.system {
+            return system.family(id);
+        }
+        None
     }
 
     /// Returns the family object for the given name.
-    fn family_by_name(&mut self, name: &str) -> Option<FamilyInfo> {
+    fn family_by_name(&self, name: &str) -> Option<FamilyInfo> {
         if let Some(id) = self.family_id(name) {
             self.family(id)
         } else {
@@ -443,10 +425,9 @@ impl Inner {
     /// Returns an iterator over the family identifiers for the given
     /// generic family.
     fn generic_families(
-        &mut self,
+        &self,
         family: GenericFamily,
     ) -> impl Iterator<Item = FamilyId> + '_ + Clone {
-        self.sync_shared();
         GenericFamilies {
             ours: self.data.generic_families.get(family).iter().copied(),
             system: self
@@ -463,21 +444,9 @@ impl Inner {
         generic: GenericFamily,
         families: impl Iterator<Item = FamilyId>,
     ) {
-        self.sync_shared();
-        #[cfg(feature = "std")]
-        if let Some(shared) = &self.shared {
-            shared
-                .data
-                .lock()
-                .unwrap()
-                .generic_families
-                .set(generic, families);
-            shared.bump_version();
-        } else {
-            self.data.generic_families.set(generic, families);
-        }
-        #[cfg(not(feature = "std"))]
-        self.data.generic_families.set(generic, families);
+        Arc::make_mut(&mut self.data)
+            .generic_families
+            .set(generic, families);
     }
 
     /// Appends the set of family identifiers to the given generic family.
@@ -486,21 +455,9 @@ impl Inner {
         generic: GenericFamily,
         families: impl Iterator<Item = FamilyId>,
     ) {
-        self.sync_shared();
-        #[cfg(feature = "std")]
-        if let Some(shared) = &self.shared {
-            shared
-                .data
-                .lock()
-                .unwrap()
-                .generic_families
-                .append(generic, families);
-            shared.bump_version();
-        } else {
-            self.data.generic_families.append(generic, families);
-        }
-        #[cfg(not(feature = "std"))]
-        self.data.generic_families.append(generic, families);
+        Arc::make_mut(&mut self.data)
+            .generic_families
+            .append(generic, families);
     }
 
     /// Returns an iterator over the fallback families for the given
@@ -512,22 +469,16 @@ impl Inner {
         let selector = key.into();
         let script = selector.script();
         let lang_key = selector.locale();
-        // Sync the collection and resets the fallback cache if another handle changed the shared
-        // data.
-        self.sync_shared();
         if self.fallback_cache.script != Some(script) || self.fallback_cache.language != lang_key {
             self.fallback_cache.reset();
-            #[cfg(feature = "system")]
             if let Some(families) = self.data.fallbacks.get(selector) {
                 self.fallback_cache.set(script, lang_key, families);
-            } else if let Some(system) = self.system.as_ref() {
-                let family = system.fonts.lock().unwrap().fallback(selector);
-                self.data.fallbacks.set(selector, family.into_iter());
-                self.fallback_cache.set(script, lang_key, family.as_slice());
-            }
-            #[cfg(not(feature = "system"))]
-            if let Some(families) = self.data.fallbacks.get(selector) {
-                self.fallback_cache.set(script, lang_key, families);
+            } else {
+                #[cfg(feature = "system")]
+                if let Some(system) = &self.system {
+                    let family = system.fallback(selector);
+                    self.fallback_cache.set(script, lang_key, family.as_slice());
+                }
             }
         }
         self.fallback_cache.families.iter().copied()
@@ -540,18 +491,8 @@ impl Inner {
         key: impl Into<FallbackKey>,
         families: impl Iterator<Item = FamilyId>,
     ) -> bool {
-        self.sync_shared();
         self.fallback_cache.reset();
-        #[cfg(feature = "std")]
-        if let Some(shared) = &self.shared {
-            let result = shared.data.lock().unwrap().fallbacks.set(key, families);
-            shared.bump_version();
-            result
-        } else {
-            self.data.fallbacks.set(key, families)
-        }
-        #[cfg(not(feature = "std"))]
-        self.data.fallbacks.set(key, families)
+        Arc::make_mut(&mut self.data).fallbacks.set(key, families)
     }
 
     /// Appends the set of family identifiers to the given fallback key.
@@ -560,49 +501,20 @@ impl Inner {
         key: impl Into<FallbackKey>,
         families: impl Iterator<Item = FamilyId>,
     ) -> bool {
-        self.sync_shared();
         self.fallback_cache.reset();
-        #[cfg(feature = "std")]
-        if let Some(shared) = &self.shared {
-            let result = shared.data.lock().unwrap().fallbacks.append(key, families);
-            shared.bump_version();
-            result
-        } else {
-            self.data.fallbacks.append(key, families)
-        }
-        #[cfg(not(feature = "std"))]
-        self.data.fallbacks.append(key, families)
+        Arc::make_mut(&mut self.data)
+            .fallbacks
+            .append(key, families)
     }
 
     /// Loads all fonts that exist in the specified directory(s)
     #[cfg(feature = "std")]
     fn load_fonts_from_paths(&mut self, paths: impl IntoIterator<Item = impl AsRef<Path>>) {
-        #[cfg(feature = "std")]
-        if let Some(shared) = &self.shared {
-            shared.data.lock().unwrap().load_fonts_from_paths(paths);
-            shared.bump_version();
-        } else {
-            self.data.load_fonts_from_paths(paths);
-        }
-        #[cfg(not(feature = "std"))]
-        self.data.register_fonts(paths)
+        Arc::make_mut(&mut self.data).load_fonts_from_paths(paths);
     }
 
     fn register_font_info(&mut self, family_name: &str, font: FontInfo) -> Option<FamilyId> {
-        #[cfg(feature = "std")]
-        if let Some(shared) = &self.shared {
-            let result = shared
-                .data
-                .lock()
-                .unwrap()
-                .register_font_info(family_name, font);
-            shared.bump_version();
-            result
-        } else {
-            self.data.register_font_info(family_name, font)
-        }
-        #[cfg(not(feature = "std"))]
-        self.data.register_font_info(family_name, font)
+        Arc::make_mut(&mut self.data).register_font_info(family_name, font)
     }
 
     /// Registers all fonts that exist in the given data.
@@ -614,20 +526,7 @@ impl Inner {
         data: Blob<u8>,
         info_override: Option<FontInfoOverride<'_>>,
     ) -> Vec<(FamilyId, Vec<FontInfo>)> {
-        #[cfg(feature = "std")]
-        if let Some(shared) = &self.shared {
-            let result = shared
-                .data
-                .lock()
-                .unwrap()
-                .register_fonts(data, info_override);
-            shared.bump_version();
-            result
-        } else {
-            self.data.register_fonts(data, info_override)
-        }
-        #[cfg(not(feature = "std"))]
-        self.data.register_fonts(data, info_override)
+        Arc::make_mut(&mut self.data).register_fonts(data, info_override)
     }
 
     fn register_deferred_font(
@@ -635,82 +534,42 @@ impl Inner {
         family_name: &str,
         info: FontInfoOverride<'_>,
     ) -> (FamilyId, FontId) {
-        #[cfg(feature = "std")]
-        if let Some(shared) = &self.shared {
-            let result = shared
-                .data
-                .lock()
-                .unwrap()
-                .register_deferred_font(family_name, info);
-            shared.bump_version();
-            result
-        } else {
-            self.data.register_deferred_font(family_name, info)
-        }
-        #[cfg(not(feature = "std"))]
-        self.data.register_deferred_font(family_name, info)
+        Arc::make_mut(&mut self.data).register_deferred_font(family_name, info)
     }
 
     fn supply_deferred_font(&mut self, id: FontId, data: Blob<u8>, index: u32) -> bool {
-        #[cfg(feature = "std")]
-        if let Some(shared) = &self.shared {
-            let result = shared
-                .data
-                .lock()
-                .unwrap()
-                .supply_deferred_font(id, data, index);
-            shared.bump_version();
-            result.is_some()
-        } else {
-            self.data.supply_deferred_font(id, data, index).is_some()
-        }
-        #[cfg(not(feature = "std"))]
-        self.data.supply_deferred_font(id, data, index).is_some()
+        let Some(family) = self.data.family_with_font_supplied(id, data, index) else {
+            return false;
+        };
+        // We only get mutable access now that we know the font can be supplied, to prevent copying
+        // the data when nothing changes.
+        Arc::make_mut(&mut self.data)
+            .families
+            .insert(family.id(), family);
+        true
     }
 
     /// Unregisters the font with the given identifier.
     ///
     /// Returns `true` if the font was removed, `false` otherwise. System fonts can't be removed.
     fn unregister_font(&mut self, id: FontId) -> bool {
-        #[cfg(feature = "std")]
-        if let Some(shared) = &self.shared {
-            let result = shared.data.lock().unwrap().unregister_font(id);
-            shared.bump_version();
-            result
-        } else {
-            self.data.unregister_font(id)
-        }
-        #[cfg(not(feature = "std"))]
-        self.data.unregister_font(id)
+        Arc::make_mut(&mut self.data).unregister_font(id)
+    }
+
+    /// Unregisters the family with the given identifier, and all its fonts.
+    ///
+    /// Returns the family if it was removed. System families can't be removed.
+    fn unregister_family(&mut self, id: FamilyId) -> Option<FamilyInfo> {
+        self.fallback_cache.reset();
+        Arc::make_mut(&mut self.data).unregister_family(id)
     }
 
     /// Clears this collection. Un-registers all fonts previously registered via
     /// [`Self::register_fonts`], and unsets all previously-set generic families
     /// and fallbacks. This will not remove any system fonts.
     fn clear(&mut self) {
-        #[cfg(feature = "std")]
-        if let Some(shared) = &self.shared {
-            shared.data.lock().unwrap().clear();
-            shared.bump_version();
-        }
-        self.data.clear();
+        self.data = Arc::default();
         self.fallback_cache.reset();
-    }
-
-    fn sync_shared(&mut self) {
-        #[cfg(feature = "std")]
-        if let Some(shared) = &self.shared {
-            let version = shared.version.load(Ordering::Acquire);
-            if self.shared_version != version {
-                // This is an ugly deep copy, but the assumption is that
-                // modifications to font collections are fairly rare.
-                // If this becomes a problem, do more fine grained tracking
-                // of changes.
-                self.data = shared.data.lock().unwrap().clone();
-                self.shared_version = version;
-                self.fallback_cache.reset();
-            }
-        }
     }
 }
 
@@ -777,12 +636,20 @@ impl FallbackCache {
 }
 
 /// Data taken from the system font collection.
-#[derive(Clone)]
 struct System {
     #[cfg(feature = "system")]
-    fonts: Arc<Mutex<SystemFonts>>,
+    fonts: Mutex<SystemFonts>,
     family_names: Arc<FamilyNameMap>,
     generic_families: Arc<GenericFamilyMap>,
+    /// The families taken from `fonts` so far.
+    #[cfg(feature = "system")]
+    families: HashMap<FamilyId, OnceLock<Option<FamilyInfo>>>,
+    /// The fallback families taken from `fonts` so far.
+    //
+    // This lock doesn't seem to cost much, except when there are many threads shaping text with
+    // many different scripts. If that start mattering, maybe a `OnceLock` per key could work?
+    #[cfg(feature = "system")]
+    fallbacks: Mutex<HashMap<FallbackKey, Option<FamilyId>>>,
 }
 
 impl System {
@@ -790,18 +657,47 @@ impl System {
         let fonts = SystemFonts::new();
         let family_names = fonts.name_map.clone();
         let generic_families = fonts.generic_families.clone();
-        #[cfg(feature = "system")]
-        let fonts = Arc::new(Mutex::new(fonts));
         Self {
             #[cfg(feature = "system")]
-            fonts,
+            families: family_names.ids().map(|id| (id, OnceLock::new())).collect(),
+            #[cfg(feature = "system")]
+            fallbacks: Mutex::default(),
+            #[cfg(feature = "system")]
+            fonts: Mutex::new(fonts),
             family_names,
             generic_families,
         }
     }
+
+    #[cfg(feature = "system")]
+    fn family(&self, id: FamilyId) -> Option<FamilyInfo> {
+        let family = self.families.get(&id)?;
+        family
+            .get_or_init(|| self.fonts.lock().unwrap().family(id))
+            .clone()
+    }
+
+    #[cfg(feature = "system")]
+    fn fallback(&self, key: FallbackKey) -> Option<FamilyId> {
+        if let Some(family) = self.fallbacks.lock().unwrap().get(&key) {
+            return *family;
+        }
+        // Note `fallbacks` is not locked during the system call, so other threads that don't need
+        // the system can continue.
+        let fonts = &mut *self.fonts.lock().unwrap();
+        // Another thread may have looked up the same key while we were waiting, so try the cache
+        // again before we call into the system. This is somewhat likely if multiple threads start
+        // layout out text in the same script at the same time.
+        if let Some(family) = self.fallbacks.lock().unwrap().get(&key) {
+            return *family;
+        }
+        let family = fonts.fallback(key);
+        self.fallbacks.lock().unwrap().insert(key, family);
+        family
+    }
 }
 
-/// Common data for base and shared collections.
+/// The registered fonts and settings of a collection.
 #[derive(Clone, Default)]
 struct CommonData {
     family_names: FamilyNameMap,
@@ -878,21 +774,25 @@ impl CommonData {
         (family, id)
     }
 
-    fn supply_deferred_font(&mut self, id: FontId, data: Blob<u8>, index: u32) -> Option<()> {
+    /// Creates an updated copy of the family containing the deferred font `id`.
+    ///
+    /// Store the resulting family for this to take effect.
+    fn family_with_font_supplied(
+        &self,
+        id: FontId,
+        data: Blob<u8>,
+        index: u32,
+    ) -> Option<FamilyInfo> {
         let is_deferred = |font: &FontInfo| {
             font.id() == id && matches!(font.source().kind(), SourceKind::Deferred)
         };
-        for family in self.families.values_mut().flatten() {
-            let Some(position) = family.fonts().iter().position(is_deferred) else {
-                continue;
-            };
-            let mut fonts = family.fonts().to_vec();
-            fonts[position] = fonts[position].supply(data, index)?;
-            let name = self.family_names.get_by_id(family.id())?;
-            *family = FamilyInfo::new(name.clone(), fonts);
-            return Some(());
-        }
-        None
+        let position = |family: &FamilyInfo| family.fonts().iter().position(is_deferred);
+        let mut families = self.families.values();
+        let (family, position) = families.find_map(|f| Some((f, position(f)?)))?;
+        let mut fonts = family.fonts().to_vec();
+        fonts[position] = fonts[position].supply(data, index)?;
+        let name = self.family_names.get_by_id(family.id())?;
+        Some(FamilyInfo::new(name.clone(), fonts))
     }
 
     fn register_scanned_font(
@@ -946,12 +846,12 @@ impl CommonData {
 
     fn merge_families(&mut self, families: &HashMap<FamilyId, (FamilyName, Vec<FontInfo>)>) {
         for (id, (name, fonts)) in families.iter() {
-            if let Some(Some(family)) = self.families.get_mut(id) {
+            if let Some(family) = self.families.get_mut(id) {
                 let new_fonts = fonts.iter().chain(family.fonts()).cloned();
                 *family = FamilyInfo::new(name.clone(), new_fonts);
             } else {
                 let family = FamilyInfo::new(name.clone(), fonts.iter().cloned());
-                self.families.insert(*id, Some(family));
+                self.families.insert(*id, family);
             }
         }
     }
@@ -959,7 +859,7 @@ impl CommonData {
     fn register_font_info(&mut self, family_name: &str, font: FontInfo) -> Option<FamilyId> {
         let id = font.id();
         let has_font = |family: &FamilyInfo| family.fonts().iter().any(|f| f.id() == id);
-        if family_name.is_empty() || self.families.values().flatten().any(has_font) {
+        if family_name.is_empty() || self.families.values().any(has_font) {
             return None;
         }
 
@@ -974,11 +874,9 @@ impl CommonData {
         // If the following search for the font's family ever shows up in profiles, we could create
         // an index. In practice it should be cheap relative to the other work that's happening.
         let has_font = |family: &&mut FamilyInfo| family.fonts().iter().any(|f| f.id() == id);
-        let Some(family) = self.families.values_mut().flatten().find(has_font) else {
+        let Some(family) = self.families.values_mut().find(has_font) else {
             return false;
         };
-
-        // Note that families of system fonts are not in `self.family_names`, so they're untouched.
         let Some(family_name) = self.family_names.get_by_id(family.id()) else {
             return false;
         };
@@ -989,79 +887,13 @@ impl CommonData {
         true
     }
 
-    fn clear(&mut self) {
-        *self = Self::default();
+    fn unregister_family(&mut self, id: FamilyId) -> Option<FamilyInfo> {
+        let family = self.families.remove(&id)?;
+        self.family_names.remove(id);
+        self.generic_families.remove_family(id);
+        self.fallbacks.remove_family(id);
+        Some(family)
     }
-}
-
-/// Synchronized shared collection data.
-#[derive(Default)]
-struct Shared {
-    #[allow(unused)]
-    version: AtomicCounter,
-    #[cfg(feature = "std")]
-    #[allow(unused)]
-    data: Mutex<CommonData>,
-}
-
-impl Shared {
-    #[cfg(feature = "std")]
-    fn bump_version(&self) {
-        self.version.fetch_add(1, Ordering::Release);
-    }
-}
-
-#[test]
-#[cfg(all(
-    feature = "std",
-    any(
-        target_os = "linux",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd",
-        target_os = "dragonfly",
-        target_os = "macos",
-        target_os = "windows"
-    )
-))]
-fn make_shared_matches_local() {
-    use crate::{Collection, CollectionOptions};
-
-    let mut collection = Collection::new(CollectionOptions {
-        shared: false,
-        system_fonts: false,
-    });
-
-    let font_dirs: Vec<std::path::PathBuf> = [
-        #[cfg(target_os = "macos")]
-        "/Library/Fonts",
-        #[cfg(target_os = "linux")]
-        "/usr/share/fonts",
-        #[cfg(any(target_os = "freebsd", target_os = "openbsd", target_os = "dragonfly"))]
-        "/usr/local/share/fonts",
-        #[cfg(target_os = "netbsd")]
-        "/usr/pkg/share/fonts",
-        #[cfg(target_os = "windows")]
-        "C:\\Windows\\Fonts",
-    ]
-    .iter()
-    .map(std::path::PathBuf::from)
-    .filter(|p| p.is_dir())
-    .collect();
-
-    if font_dirs.is_empty() {
-        return;
-    }
-
-    collection.load_fonts_from_paths(&font_dirs);
-
-    let names_before: Vec<String> = collection.family_names().map(String::from).collect();
-
-    collection.make_shared();
-
-    let names_after: Vec<String> = collection.family_names().map(String::from).collect();
-
-    assert_eq!(names_before.len(), names_after.len());
 }
 
 // Regression test for https://github.com/linebender/parley/issues/683: loading
@@ -1086,7 +918,6 @@ fn load_fonts_from_paths_registers_each_face_once() {
     use std::collections::HashSet;
 
     let mut collection = Collection::new(CollectionOptions {
-        shared: false,
         system_fonts: false,
     });
 
@@ -1133,7 +964,6 @@ fn load_fonts_from_paths_registers_each_face_once() {
 #[test]
 fn clear_empties_fallbacks() {
     let mut collection = Collection::new(CollectionOptions {
-        shared: false,
         system_fonts: false,
     });
     let latin = Script::from_bytes(*b"Latn");
