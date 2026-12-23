@@ -26,7 +26,7 @@ bytemuck = ["parlance/bytemuck"]
 # Enable dictionary-based line and word breaking for complex scripts (CJK, Thai, Khmer, Lao, Myanmar).
 # When disabled, a lightweight segmenter is used that falls back to character-level breaks for those scripts.
 # See `DictionaryProvider` for more details.
-complex-scripts = []
+complex_scripts = []
 
 [dependencies]
 parlance = { workspace = true }
