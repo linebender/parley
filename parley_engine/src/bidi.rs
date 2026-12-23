@@ -19,6 +19,7 @@ pub(crate) struct BidiResolver {
     bracket_pairs: Vec<(usize, usize)>,
     runs: Vec<Run>,
     indices: Vec<usize>,
+    isolates: Vec<usize>,
     flags: u16,
 }
 
@@ -78,6 +79,7 @@ impl BidiResolver {
             return;
         }
         self.types.extend_from_slice(&self.initial_types);
+        self.resolve_first_strong_isolates();
         self.levels.resize(len, BidiLevel::new(0));
         let mut start = 0;
         while start < len {
@@ -180,31 +182,33 @@ impl BidiResolver {
         BidiLevel::new(0)
     }
 
-    fn default_level_until_pdi(types: &[BidiClass]) -> u8 {
-        let mut isolates = 0;
-        for ty in types {
-            let ty = *ty;
-            match ty {
+    /// Replaces each FSI with an RLI or LRI (X5c).
+    fn resolve_first_strong_isolates(&mut self) {
+        self.isolates.clear();
+        for i in 0..self.initial_types.len() {
+            let t = self.initial_types[i];
+            match t {
                 BidiClass::RightToLeftIsolate
                 | BidiClass::LeftToRightIsolate
-                | BidiClass::FirstStrongIsolate => isolates += 1,
+                | BidiClass::FirstStrongIsolate => self.isolates.push(i),
                 BidiClass::PopDirectionalIsolate => {
-                    if isolates > 0 {
-                        isolates -= 1;
-                    } else {
-                        return 0;
-                    }
+                    self.isolates.pop();
                 }
-                BidiClass::ParagraphSeparator => return 0,
-                BidiClass::LeftToRight | BidiClass::RightToLeft | BidiClass::ArabicLetter
-                    if isolates == 0 =>
-                {
-                    return if ty == BidiClass::LeftToRight { 0 } else { 1 };
+                BidiClass::ParagraphSeparator => self.isolates.clear(),
+                BidiClass::LeftToRight | BidiClass::RightToLeft | BidiClass::ArabicLetter => {
+                    if let Some(&open) = self.isolates.last()
+                        && self.types[open] == BidiClass::FirstStrongIsolate
+                    {
+                        self.types[open] = if t == BidiClass::LeftToRight {
+                            BidiClass::LeftToRightIsolate
+                        } else {
+                            BidiClass::RightToLeftIsolate
+                        };
+                    }
                 }
                 _ => {}
             }
         }
-        0
     }
 
     /// Resolves the levels of the paragraph starting at `start`, and returns the exclusive index of
@@ -222,11 +226,7 @@ impl BidiResolver {
             let tmask = mask(t);
             if tmask & EXPLICIT_MASK != 0 {
                 let is_isolate = tmask & ISOLATE_MASK != 0;
-                let is_rtl = if t == BidiClass::FirstStrongIsolate {
-                    Self::default_level_until_pdi(&self.initial_types[i + 1..]) == 1
-                } else {
-                    tmask & RTL_MASK != 0
-                };
+                let is_rtl = tmask & RTL_MASK != 0;
                 if is_isolate {
                     self.levels[i] = stack.embedding_level();
                     let os = stack.override_status();
@@ -344,9 +344,6 @@ impl BidiResolver {
             if run.start == run.end {
                 continue;
             }
-            if self.types[run.start] == BidiClass::PopDirectionalIsolate {
-                run.starts_with_pdi = true;
-            }
             let mut prev_level = self.base_level;
             for i in (paragraph.start..run.start).rev() {
                 if !is_removed_by_x9(self.types[i]) {
@@ -356,7 +353,6 @@ impl BidiResolver {
             }
             run.sos = type_from_level(prev_level.max(run.level));
             if is_isolate_initiator(self.initial_types[run.end - 1]) {
-                run.ends_with_isolate = true;
                 run.eos = type_from_level(self.base_level.max(run.level));
             } else {
                 let mut next_level = self.base_level;
@@ -369,15 +365,27 @@ impl BidiResolver {
                 run.eos = type_from_level(next_level.max(run.level));
             }
         }
+        // BD13, matching PDIs on the original classes (BD9).
+        self.isolates.clear();
         for i in 0..self.runs.len() {
-            if self.runs[i].ends_with_isolate {
-                let level = self.runs[i].level;
-                for j in i + 1..self.runs.len() {
-                    if self.runs[j].starts_with_pdi && self.runs[j].level == level {
-                        self.runs[i].next = Some(j);
-                        self.runs[j].in_sequence = true;
-                        break;
+            let (start, end) = (self.runs[i].start, self.runs[i].end);
+            for j in start..end {
+                match self.initial_types[j] {
+                    BidiClass::RightToLeftIsolate
+                    | BidiClass::LeftToRightIsolate
+                    | BidiClass::FirstStrongIsolate => {
+                        self.isolates
+                            .push(if j == end - 1 { i } else { usize::MAX });
                     }
+                    BidiClass::PopDirectionalIsolate => {
+                        if let Some(run) = self.isolates.pop()
+                            && run != usize::MAX
+                        {
+                            self.runs[run].next = Some(i);
+                            self.runs[i].in_sequence = true;
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -786,8 +794,6 @@ fn find_limit_by_mask(types: &[BidiClass], offset: usize, mask: u32) -> usize {
 #[derive(Clone)]
 struct Run {
     level: BidiLevel,
-    ends_with_isolate: bool,
-    starts_with_pdi: bool,
     sos: BidiClass,
     eos: BidiClass,
     start: usize,
@@ -800,8 +806,6 @@ impl Run {
     fn new(level: BidiLevel, start: usize, end: usize) -> Self {
         Self {
             level,
-            ends_with_isolate: false,
-            starts_with_pdi: false,
             sos: BidiClass::OtherNeutral,
             eos: BidiClass::OtherNeutral,
             start,
@@ -928,4 +932,68 @@ const fn mask(t: BidiClass) -> u32 {
         }
     };
     1 << bit
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+    use icu_properties::CodePointMapData;
+    use icu_properties::props::{BidiClass, BidiMirroringGlyph};
+    use parlance::BaseDirection;
+
+    use super::BidiResolver;
+
+    fn classify(text: &str) -> Vec<(char, (BidiClass, BidiMirroringGlyph))> {
+        text.chars()
+            .map(|ch| {
+                let class = CodePointMapData::<BidiClass>::new().get(ch);
+                let mirroring = CodePointMapData::<BidiMirroringGlyph>::new().get(ch);
+                (ch, (class, mirroring))
+            })
+            .collect()
+    }
+
+    fn levels(text: &str) -> Vec<u8> {
+        let mut resolver = BidiResolver::default();
+        resolver.resolve(classify(text).into_iter(), BaseDirection::Ltr);
+        resolver.levels.iter().map(|level| level.to_u8()).collect()
+    }
+
+    #[test]
+    fn nested_first_strong_isolates() {
+        assert_eq!(
+            levels("\u{2068}\u{2068}א\u{2069}a\u{2069}"),
+            [0, 2, 3, 2, 2, 0]
+        );
+        assert_eq!(
+            levels("\u{2068}\u{2068}a\u{2069}א\u{2069}"),
+            [0, 1, 2, 1, 1, 0]
+        );
+        assert_eq!(
+            levels("\u{2068}\u{2068}\u{2068}א\u{2069}\u{2069}\u{2069}"),
+            [0, 2, 4, 5, 4, 2, 0]
+        );
+        assert_eq!(levels("\u{2068}א\n\u{2068}a"), [0, 1, 0, 0, 2]);
+        assert_eq!(levels("\u{2068}!\nא"), [0, 2, 0, 1]);
+    }
+
+    #[test]
+    fn isolate_in_override_links_to_matching_pdi() {
+        let text = "\u{202D}\u{2066}a\u{2069}\u{202C}\u{202A}\u{202B}א\u{202C}\u{2069}א\u{202C}";
+        assert_eq!(levels(text), [0, 2, 4, 2, 2, 2, 2, 3, 3, 3, 3, 3]);
+        let text = "\u{202E}\u{2066}a\u{2069}\u{202C}\u{202B}\u{202A}a\u{202C}\u{2069}a\u{202C}";
+        assert_eq!(levels(text), [0, 1, 2, 1, 1, 1, 1, 2, 2, 2, 2, 2]);
+    }
+
+    #[test]
+    fn overflowing_isolate_keeps_outer_isolate_matched() {
+        // The embeddings reach level 125.
+        let text = alloc::format!(
+            "א\u{2066}{}\u{202B}\u{2066}a\u{2069}\u{2069}א",
+            "\u{202B}\u{202A}".repeat(61)
+        );
+        let levels = levels(&text);
+        assert_eq!(levels[..2], [1, 1]);
+        assert_eq!(levels[levels.len() - 5..], [125, 126, 125, 1, 1]);
+    }
 }
