@@ -685,4 +685,25 @@ mod tests {
         let fonts_after = collection.family(family.id()).unwrap().fonts().len();
         assert_eq!(fonts_after, family.fonts().len());
     }
+
+    #[cfg(feature = "system")]
+    #[test]
+    fn registered_families_shadow_system_families() {
+        use crate::FontInfoOverride;
+        use alloc::string::String;
+
+        let mut collection = Collection::default();
+        let Some(system) = collection.family_ids().next() else {
+            return;
+        };
+        let name = String::from(collection.family_name(system).unwrap());
+
+        let (family, font) = collection.register_deferred_font(&name, FontInfoOverride::default());
+        assert_eq!(collection.family_id(&name), Some(family));
+        // The family keeps hiding the system's, even when it has no fonts left.
+        assert!(collection.unregister_font(font));
+        assert_eq!(collection.family_id(&name), Some(family));
+        assert!(collection.unregister_family(family));
+        assert_eq!(collection.family_id(&name), Some(system));
+    }
 }

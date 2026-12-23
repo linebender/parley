@@ -283,9 +283,33 @@ impl Collection {
     /// [`Self::register_deferred_font`], for example because its data could not be fetched.
     ///
     /// Returns `true` if the font was removed, `false` otherwise. System fonts can't be removed.
+    ///
+    /// This doesn't remove the font's family, even if this was its last font. The family keeps
+    /// shadowing any system family with the same name. To remove the family, use
+    /// [`Self::unregister_family`]. This allows, e.g., to keep system families shadowed if
+    /// [deferred fonts](`Self::register_deferred_font`) fail to load, as per
+    /// [CSS Fonts 4 § 5.2][css-shadowing].
+    ///
+    /// [css-shadowing]: https://www.w3.org/TR/css-fonts-4/#font-style-matching
     pub fn unregister_font(&mut self, id: FontId) -> bool {
         self.font_requests.remove(&id);
         self.inner.unregister_font(id)
+    }
+
+    /// Unregisters the family with the given identifier, and all its fonts.
+    ///
+    /// The [`FamilyId`] isn't reused if fonts are later registered under the same name.
+    ///
+    /// Returns `true` if the family was removed, `false` otherwise. System families can't be
+    /// removed.
+    pub fn unregister_family(&mut self, id: FamilyId) -> bool {
+        let Some(family) = self.inner.unregister_family(id) else {
+            return false;
+        };
+        for font in family.fonts() {
+            self.font_requests.remove(&font.id());
+        }
+        true
     }
 
     /// Clears this collection. Un-registers all fonts previously registered via
@@ -530,6 +554,13 @@ impl Inner {
     /// Returns `true` if the font was removed, `false` otherwise. System fonts can't be removed.
     fn unregister_font(&mut self, id: FontId) -> bool {
         Arc::make_mut(&mut self.data).unregister_font(id)
+    }
+
+    /// Unregisters the family with the given identifier, and all its fonts.
+    ///
+    /// Returns the family if it was removed. System families can't be removed.
+    fn unregister_family(&mut self, id: FamilyId) -> Option<FamilyInfo> {
+        Arc::make_mut(&mut self.data).unregister_family(id)
     }
 
     /// Clears this collection. Un-registers all fonts previously registered via
@@ -853,6 +884,12 @@ impl CommonData {
         *family = FamilyInfo::new(family_name.clone(), new_fonts);
 
         true
+    }
+
+    fn unregister_family(&mut self, id: FamilyId) -> Option<FamilyInfo> {
+        let family = self.families.remove(&id)?;
+        self.family_names.remove(id);
+        Some(family)
     }
 }
 
