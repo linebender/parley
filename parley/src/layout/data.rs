@@ -182,9 +182,6 @@ pub(crate) struct LineItemData {
     /// [`LayoutData::reshaped`].
     ///
     /// [`Self::index`] is the index of the run it was reshaped from.
-    ///
-    /// This will be set for lines whose break falls at a position that is not
-    /// [`parley_engine::shape::ShapedCluster::is_safe_to_break_before`].
     pub(crate) reshaped_run: Option<u32>,
 }
 
