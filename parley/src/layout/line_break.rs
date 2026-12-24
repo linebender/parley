@@ -1044,6 +1044,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
     fn reset_line(&mut self) {
         let state = &mut self.state;
         state.line.reset();
+        state.line.items = Range::from(state.run_idx..state.run_idx);
         state.contributed.clear();
         state.subtrees.clear();
         state.line.box_metrics.add_style(
@@ -1372,6 +1373,9 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                             cluster_idx,
                             &self.layout.data,
                         );
+                        if self.state.line.chars.end == run.shaped.characters_range.end {
+                            self.state.run_idx += 1;
+                        }
                         return self.start_new_line(
                             BreakReason::Explicit,
                             max_advance,
@@ -2097,12 +2101,6 @@ fn commit_line<B: Brush>(
     // Reset state for the new line
     state.chars.start = state.chars.end;
     state.clusters.start = state.clusters.end;
-
-    // The first item of line N+1 needs to be the SAME as the last item for line N. This is
-    // because the item may be split across the two lines with some clusters in line N and some
-    // in line N+1. The item is later filtered out (see `continue` in loop above) if there are not
-    // actually any clusters in line N+1.
-    state.items.start = state.items.end.saturating_sub(1);
 }
 
 /// Whether a shaped cluster with the given `characters` is whitespace that hangs past the end of a
