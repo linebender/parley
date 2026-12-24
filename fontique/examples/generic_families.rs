@@ -6,7 +6,7 @@
 use fontique::{Collection, CollectionOptions, GenericFamily::*};
 
 fn main() {
-    let mut collection = Collection::new(CollectionOptions::default());
+    let collection = Collection::new(CollectionOptions::default());
 
     for gf in [
         Serif,

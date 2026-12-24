@@ -516,7 +516,6 @@ mod tests {
 
         // One family of two fonts: an unrestricted one, and a later one for digits.
         let mut collection = Collection::new(CollectionOptions {
-            shared: false,
             system_fonts: false,
         });
         let digits = UnicodeRangeSet::new([0x35..=0x39, 0x30..=0x35, 0x32..=0x33, 0x660..=0x669]);
@@ -559,7 +558,6 @@ mod tests {
 
         // One family, checked in this order: `failed`, `digits`, `any` (all deferred), Roboto.
         let mut collection = Collection::new(CollectionOptions {
-            shared: false,
             system_fonts: false,
         });
         let roboto = Blob::from(ROBOTO.to_vec());
@@ -639,7 +637,6 @@ mod tests {
 
         // Two regular fonts that only their identifiers tell apart, and a bold one.
         let mut collection = Collection::new(CollectionOptions {
-            shared: true,
             system_fonts: false,
         });
         let ids = [FontWeight::NORMAL, FontWeight::NORMAL, FontWeight::BOLD].map(|weight| {
@@ -653,9 +650,10 @@ mod tests {
         });
 
         // A bold query yields the bold font and then the default font of the family. That is
-        // the later regular font, until it is unregistered through another handle.
+        // the later regular font, until it is unregistered.
         let mut other = collection.clone();
-        for (default, unregistered) in [(ids[1], true), (ids[0], false)] {
+        assert!(collection.unregister_font(ids[1]) && !collection.unregister_font(ids[1]));
+        for (collection, default) in [(&mut collection, ids[0]), (&mut other, ids[1])] {
             let mut source_cache = SourceCache::default();
             let mut query = collection.query(&mut source_cache);
             query.set_families(["Ids"]);
@@ -672,7 +670,6 @@ mod tests {
                 QueryStatus::Continue
             });
             assert_eq!(yielded, [ids[2], default]);
-            assert_eq!(other.unregister_font(ids[1]), unregistered);
         }
     }
 
