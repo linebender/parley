@@ -222,7 +222,12 @@ impl BidiResolver {
             let tmask = mask(t);
             if tmask & EXPLICIT_MASK != 0 {
                 let is_isolate = tmask & ISOLATE_MASK != 0;
-                let is_rtl = if t == BidiClass::FirstStrongIsolate {
+                // For FSIs we look ahead to find the direction, but not if we we're overflowing as
+                // the direction then won't be used anyway.
+                let is_rtl = if t == BidiClass::FirstStrongIsolate
+                    && overflow_isolates == 0
+                    && overflow_embedding == 0
+                {
                     Self::default_level_until_pdi(&self.initial_types[i + 1..]) == 1
                 } else {
                     tmask & RTL_MASK != 0
