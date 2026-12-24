@@ -6,6 +6,7 @@
 use parley::setting::Tag;
 use parley::{
     FontFamily, FontFeature, FontFeatures, StyleProperty, TextSpacingTrim, TextSpacingTrimAdjacent,
+    TextSpacingTrimStart,
 };
 
 use crate::test_name;
@@ -88,4 +89,37 @@ fn text_spacing_trim_close_open() {
         env.with_name(name)
             .check_cluster_snapshot(&layout, text, 12.);
     }
+}
+
+#[test]
+fn text_spacing_trim_start() {
+    let mut env = TestEnv::new(test_name!(), None);
+    let text = "「水\n「水「水";
+    for (start, name) in [
+        (TextSpacingTrimStart::Space, "space"),
+        (TextSpacingTrimStart::Trim, "trim"),
+        (TextSpacingTrimStart::SpaceFirst, "space_first"),
+    ] {
+        let mut builder = env.ranged_builder(text);
+        builder.push_default(FontFamily::Source("'Noto Sans CJK SC', Roboto".into()));
+        builder.push_default(TextSpacingTrim {
+            start,
+            ..TextSpacingTrim::SPACE_ALL
+        });
+        let mut layout = builder.build(text);
+        layout.break_all_lines(Some(40.));
+        env.with_name(name).check_layout_snapshot(&layout);
+    }
+}
+
+#[test]
+fn text_spacing_space_start_adjacent() {
+    let mut env = TestEnv::new(test_name!(), None);
+    let text = "水」「水水";
+    let mut builder = env.ranged_builder(text);
+    builder.push_default(FontFamily::Source("'Noto Sans CJK SC'".into()));
+    builder.push_default(TRIM_ADJACENT);
+    let mut layout = builder.build(text);
+    layout.break_all_lines(Some(40.));
+    env.check_layout_snapshot(&layout);
 }
