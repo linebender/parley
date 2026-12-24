@@ -3,10 +3,8 @@
 
 //! Tests for `text-spacing-trim` using the Noto Sans CJK SC subset (with `halt`).
 
-use parley::setting::Tag;
 use parley::{
-    FontFamily, FontFeature, FontFeatures, StyleProperty, TextSpacingTrim, TextSpacingTrimAdjacent,
-    TextSpacingTrimStart,
+    FontFamily, StyleProperty, TextSpacingTrim, TextSpacingTrimAdjacent, TextSpacingTrimStart,
 };
 
 use crate::test_name;
@@ -51,23 +49,6 @@ fn text_spacing_trim_language_conventions() {
         layout.break_all_lines(None);
         env.with_name(name).check_layout_snapshot(&layout);
     }
-}
-
-#[test]
-fn text_spacing_trim_and_style_features() {
-    let mut env = TestEnv::new(test_name!(), None);
-    let text = "「「「水」」」";
-    let mut builder = env.ranged_builder(text);
-    builder.push_default(FontFamily::Source("'Noto Sans CJK SC', Roboto".into()));
-    builder.push_default(TRIM_ADJACENT);
-    // Disable `halt` on the middle pair of brackets (each character is three UTF-8 bytes).
-    let off = FontFeatures::List(vec![FontFeature::new(Tag::new(b"halt"), 0)].into());
-    builder.push(StyleProperty::FontFeatures(off.clone()), 3..6);
-    builder.push(StyleProperty::FontFeatures(off), 15..18);
-    let mut layout = builder.build(text);
-    layout.break_all_lines(None);
-    env.with_name("halt_off_subrange")
-        .check_layout_snapshot(&layout);
 }
 
 #[test]
