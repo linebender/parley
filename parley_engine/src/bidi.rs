@@ -344,7 +344,7 @@ impl BidiResolver {
             if run.start == run.end {
                 continue;
             }
-            if self.types[run.start] == BidiClass::PopDirectionalIsolate {
+            if self.initial_types[run.start] == BidiClass::PopDirectionalIsolate {
                 run.starts_with_pdi = true;
             }
             let mut prev_level = self.base_level;
