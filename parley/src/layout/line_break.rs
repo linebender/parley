@@ -18,11 +18,12 @@ use crate::layout::style_metrics::{BoxMetrics, StyleMetrics, inline_box_placemen
 use crate::layout::whitespace::{atom_hanging_advance, whitespace_hangs};
 use crate::layout::{BreakReason, Layout, LayoutData, LineData, LineItemData, LineMetrics, Run};
 use crate::style::Brush;
+use crate::text_spacing_trim::{StartTrim, line_start_trim};
 use crate::{BaselineShift, OverflowWrap, TextWrapMode, VerticalAlign, WhiteSpaceCollapse};
 
 use core::range::Range;
 use parley_engine::shape::{
-    Character, PendingLine, ReshapedTextMark, Reshaper, ShapedCluster, Whitespace,
+    Character, LineStart, PendingLine, ReshapedTextMark, Reshaper, ShapedCluster, Whitespace,
 };
 use parley_engine::{ShapedSlice, ShapedText};
 use smallvec::SmallVec;
@@ -58,9 +59,10 @@ impl LineLayout {
 #[derive(Clone, Default)]
 struct LineState {
     x: f32,
+    start_trim: Option<StartTrim>,
     /// Whether we're walking the line's reshaped start.
     ///
-    /// A line starting where it was unsafe to break starts with reshaped clusters (see
+    /// A line starting where it was unsafe to break or with a `start_trim` starts with reshaped clusters (see
     /// [`Reshaper::measure_start`]). We walk those first, and then continue walking the source
     /// shaped clusters after them.
     ///
@@ -92,6 +94,29 @@ struct LineState {
 }
 
 impl LineState {
+    fn needs_reshaped_start(&self, shaped_text: &ShapedText) -> bool {
+        self.start_trim.is_some()
+            || edge_is_unsafe_to_break(shaped_text, self.chars.start, self.clusters.start)
+    }
+
+    /// The reshaped clusters starting this line (only needed if `needs_reshaped_start`).
+    #[cold]
+    #[inline(never)]
+    fn measure_start<'a>(
+        &self,
+        reshaper: &'a mut Reshaper,
+        text: &str,
+        shaped_text: &'a ShapedText,
+    ) -> (LineStart<'static>, Option<ShapedSlice<'a>>) {
+        // In our normal line breaking paths, the reshaper will still have this cached.
+        reshaper.measure_start(
+            text,
+            shaped_text,
+            self.chars.start,
+            self.start_trim.map(StartTrim::edit),
+        )
+    }
+
     /// Reset the per-line running state in preparation for building a new line.
     fn reset(&mut self) {
         self.x = 0.0;
@@ -1044,6 +1069,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
     fn reset_line(&mut self) {
         let state = &mut self.state;
         state.line.reset();
+        state.line.items = Range::from(state.run_idx..state.run_idx);
         state.contributed.clear();
         state.subtrees.clear();
         state.line.box_metrics.add_style(
@@ -1056,9 +1082,13 @@ impl<'a, B: Brush> BreakLines<'a, B> {
         let data = &self.layout.data;
         let (text, shaped_text) = (&data.text, &data.shaped_text);
         let line = &mut state.line;
-        if edge_is_unsafe_to_break(shaped_text, line.chars.start, line.clusters.start)
-            && let Some(start) =
-                reshaped_start(&mut self.reshaper, text, shaped_text, line.chars.start)
+        let first_line = matches!(
+            self.lines.lines.last().map(|l| l.break_reason),
+            None | Some(BreakReason::Explicit)
+        );
+        line.start_trim = line_start_trim(data, state.run_idx, line.chars.start, first_line);
+        if line.needs_reshaped_start(shaped_text)
+            && let (_, Some(start)) = line.measure_start(&mut self.reshaper, text, shaped_text)
         {
             line.in_reshaped_start = true;
             state.cluster_idx = start.shaped_clusters_range().start;
@@ -1323,8 +1353,11 @@ impl<'a, B: Brush> BreakLines<'a, B> {
             let in_reshaped_start = self.state.line.in_reshaped_start;
             let slice = if in_reshaped_start {
                 let data = &self.layout.data;
-                let start = self.state.line.chars.start;
-                reshaped_start(&mut self.reshaper, &data.text, &data.shaped_text, start).unwrap()
+                self.state
+                    .line
+                    .measure_start(&mut self.reshaper, &data.text, &data.shaped_text)
+                    .1
+                    .unwrap()
             } else {
                 slice
             };
@@ -1372,6 +1405,9 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                             cluster_idx,
                             &self.layout.data,
                         );
+                        if self.state.line.chars.end == run.shaped.characters_range.end {
+                            self.state.run_idx += 1;
+                        }
                         return self.start_new_line(
                             BreakReason::Explicit,
                             max_advance,
@@ -1573,8 +1609,11 @@ impl<'a, B: Brush> BreakLines<'a, B> {
             let in_reshaped_start = self.state.line.in_reshaped_start;
             if in_reshaped_start {
                 let data = &self.layout.data;
-                let start = self.state.line.chars.start;
-                slice = reshaped_start(&mut self.reshaper, &data.text, &data.shaped_text, start)
+                slice = self
+                    .state
+                    .line
+                    .measure_start(&mut self.reshaper, &data.text, &data.shaped_text)
+                    .1
                     .unwrap();
             }
 
@@ -1879,20 +1918,19 @@ fn commit_line<B: Brush>(
     let shaped_text = &layout.data.shaped_text;
     let shaped_clusters = shaped_text.shaped_clusters();
 
-    // Reshape the line if its edges fell at positions that are unsafe to break at.
-    let (reshaped_line, reshaped_advance) =
-        (edge_is_unsafe_to_break(shaped_text, state.chars.start, state.clusters.start)
-            || edge_is_unsafe_to_break(shaped_text, state.chars.end, state.clusters.end))
-        .then(
-            #[inline(never)]
-            || {
-                let text = &layout.data.text;
-                let (line, advance) = reshape_line(reshaper, text, shaped_text, state);
-                let line = reshaper.push_line(text, shaped_text, &line, &mut layout.data.reshaped);
-                (line, advance)
-            },
-        )
-        .unzip();
+    // Save the reshaped portion of the line now that we know the full line.
+    let (reshaped_line, reshaped_advance) = (state.needs_reshaped_start(shaped_text)
+        || edge_is_unsafe_to_break(shaped_text, state.chars.end, state.clusters.end))
+    .then(
+        #[inline(never)]
+        || {
+            let text = &layout.data.text;
+            let (line, advance) = reshape_line(reshaper, text, shaped_text, state);
+            let line = reshaper.push_line(text, shaped_text, &line, &mut layout.data.reshaped);
+            (line, advance)
+        },
+    )
+    .unzip();
     let source_clusters =
         reshaped_line.map_or(state.clusters, |l| l.source_shaped_clusters_range().into());
     let (reshaped_start_run, reshaped_end_run) =
@@ -2097,12 +2135,6 @@ fn commit_line<B: Brush>(
     // Reset state for the new line
     state.chars.start = state.chars.end;
     state.clusters.start = state.clusters.end;
-
-    // The first item of line N+1 needs to be the SAME as the last item for line N. This is
-    // because the item may be split across the two lines with some clusters in line N and some
-    // in line N+1. The item is later filtered out (see `continue` in loop above) if there are not
-    // actually any clusters in line N+1.
-    state.items.start = state.items.end.saturating_sub(1);
 }
 
 /// Whether a shaped cluster with the given `characters` is whitespace that hangs past the end of a
@@ -2115,22 +2147,6 @@ fn hangs<B: Brush>(characters: &[Character], styles: &[Style<B>]) -> bool {
     (characters.iter()).all(|c| whitespace_hangs(c.whitespace, &styles[c.style_index as usize]))
 }
 
-/// The reshaped clusters starting a line at character index `line_start_char`, if its start needs
-/// reshaping.
-///
-/// See [`LineState::in_reshaped_start`].
-#[cold]
-#[inline(never)]
-fn reshaped_start<'a>(
-    reshaper: &'a mut Reshaper,
-    text: &str,
-    shaped_text: &'a ShapedText,
-    line_start_char: u32,
-) -> Option<ShapedSlice<'a>> {
-    // In our normal line breaking paths, the reshaper will still have this cached.
-    (reshaper.measure_start(text, shaped_text, line_start_char, None)).1
-}
-
 /// Measure reshaping `line`, returning the pending reshaped line and its advance.
 fn reshape_line(
     reshaper: &mut Reshaper,
@@ -2138,7 +2154,7 @@ fn reshape_line(
     shaped_text: &ShapedText,
     line: &LineState,
 ) -> (PendingLine<'static>, f32) {
-    let (start, start_slice) = reshaper.measure_start(text, shaped_text, line.chars.start, None);
+    let (start, start_slice) = line.measure_start(reshaper, text, shaped_text);
     // We've walked the reshaped start of the line at least partially, and so part of the line's
     // advance delta will already be in `line.x`.
     //

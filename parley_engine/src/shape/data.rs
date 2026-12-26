@@ -5,6 +5,7 @@
 
 use core::ops::Range;
 
+use crate::TextSpacingTrimClass;
 use crate::shape::Whitespace;
 
 /// Data for a single character of the source text.
@@ -18,6 +19,8 @@ pub struct Character {
     pub style_index: u16,
     /// The whitespace class of this character.
     pub whitespace: Whitespace,
+    /// The character's punctuation class before any font- or locale-specific resolution.
+    pub text_spacing_trim_class: TextSpacingTrimClass,
     /// Properties of this character.
     pub flags: CharacterFlags,
     /// Whether this character begins a grapheme cluster.
@@ -529,6 +532,7 @@ mod tests {
                 text_byte_start: 3,
                 style_index: 7,
                 whitespace: Whitespace::from_char(ch),
+                text_spacing_trim_class: TextSpacingTrimClass::Other,
                 flags: CharacterFlags::new(ch, false, false, false),
                 grapheme_start: true,
             };

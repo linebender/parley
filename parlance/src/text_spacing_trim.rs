@@ -23,7 +23,7 @@ pub struct TextSpacingTrim {
 }
 
 /*
-// TODO: For the moment, we haven't implemented the `start`/`end` modes in
+// TODO: For the moment, we haven't implemented the `end` modes in
 // Parley yet, so we don't want to provide a misleading Default impl.
 impl Default for TextSpacingTrim {
     fn default() -> Self {

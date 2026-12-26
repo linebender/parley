@@ -226,6 +226,16 @@ impl<B: Brush> parley_engine::FontSelector for FontSelector<'_, '_, B> {
                     range: whole_run,
                 }));
         }
+        // User-provided features override those we apply above.
+        self.features_scratch
+            .extend(style_features.iter().map(|&feature| RangedFeature {
+                feature,
+                range: whole_run,
+            }));
+        // TODO: Currently, we set `halt` for text-spacing-trim after the user's feature, meaning that
+        // it overwrites any `halt` set in `FontFeatures`.
+        // We've opened https://github.com/w3c/csswg-drafts/issues/15142 to get clarity here.
+        // If fixing this, make sure the fix also applies to e.g. trim-start.
         push_trim_features(
             run.char_range,
             segment.bidi_level,
@@ -234,12 +244,6 @@ impl<B: Brush> parley_engine::FontSelector for FontSelector<'_, '_, B> {
             self.char_style_indices,
             self.features_scratch,
         );
-        // User-provided features override those we apply above.
-        self.features_scratch
-            .extend(style_features.iter().map(|&feature| RangedFeature {
-                feature,
-                range: whole_run,
-            }));
 
         ShapeOptions {
             language: style.locale,

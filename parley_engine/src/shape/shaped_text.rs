@@ -334,6 +334,7 @@ impl ShapedText {
                 text_byte_start: (range.byte_range.start + byte_offset) as u32,
                 style_index: *style_index,
                 whitespace: Whitespace::from_char(ch),
+                text_spacing_trim_class: info.text_spacing_trim_class,
                 flags: CharacterFlags::new(
                     ch,
                     info.is_word_boundary(),
