@@ -250,7 +250,8 @@ fn style_font_unicode_range_decomposition() {
     }
 }
 
-/// Text requests the first deferred font it is in range of, and is shaped with the other fonts.
+/// Text requests the deferred font that covers it best based on its
+/// [`fontique::FontInfo::unicode_range`], and is shaped with the other fonts in the meantime.
 #[test]
 fn style_font_deferred() {
     use fontique::UnicodeRangeSet;
@@ -268,6 +269,8 @@ fn style_font_deferred() {
     let space = register("Space", 0x20..=0x20);
     let digits = register("Digits", 0x30..=0x39);
     register("Other", 0x30..=0x39);
+    register("Latin", 0x61..=0x7a);
+    let vietnamese = register("Vietnamese", 0x1ea0..=0x1ef9);
 
     // Returns the fonts that `text` requests, and whether it was shaped.
     let mut build = |families: &'static str, text| {
@@ -279,11 +282,18 @@ fn style_font_deferred() {
         (requests.collect::<Vec<_>>(), layout.width() > 0.0)
     };
     // The second list has no font to use. No deferred font has U+4E00 in range, and a tab has no
-    // character to shape. Only the first deferred font is requested, and only once.
+    // character to shape. Of the deferred fonts that have equal coverage, only the first is
+    // requested, and only once.
     for families in ["Digits, Other, Roboto", "Digits, Other"] {
         assert_eq!(build(families, "\u{4e00}\t").0, [], "{families}");
         assert_eq!(build(families, "11").0, [digits], "{families}");
     }
+    // "ạ" can also be shaped as "a" plus U+0323 COMBINING DOT BELOW, so our "Latin" font covers
+    // part of it, but the "Vietnamese" one has better coverage.
+    for families in ["Latin, Vietnamese, Roboto", "Latin, Vietnamese"] {
+        assert_eq!(build(families, "\u{1ea1}").0, [vietnamese], "{families}");
+    }
+    assert_eq!(build("Latin, Roboto", "\u{1ea1}").0, []);
     // Meanwhile, the text is shaped with the fonts after the deferred one.
     assert!(build("Digits, Roboto", "1").1);
     // Only the first available font is requested for its metrics.

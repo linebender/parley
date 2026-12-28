@@ -315,14 +315,27 @@ impl<B: Brush> parley_engine::FontSelector for FontSelector<'_, '_, B> {
             yields_font
         });
         if !query_yields_font {
-            // The query may yield deferred fonts. Request the first the cluster is in range of.
-            query.matches_with(|candidate| match candidate {
-                QueryCandidate::Deferred(font) if in_unicode_range(font, cluster) => {
-                    self.font_requests.request(font.id());
-                    fontique::QueryStatus::Stop
+            // The query may yield deferred fonts. Request the one that likely covers the cluster
+            // best, based on its `unicode-range`.
+            let mut deferred_font = None;
+            let mut best_coverage = Coverage::NONE;
+            query.matches_with(|candidate| {
+                if let QueryCandidate::Deferred(font) = candidate {
+                    let coverage = deferred_font_coverage(font, cluster);
+                    if coverage > best_coverage {
+                        deferred_font = Some(font.id());
+                        best_coverage = coverage;
+                    }
                 }
-                _ => fontique::QueryStatus::Continue,
+                if best_coverage.is_complete() {
+                    fontique::QueryStatus::Stop
+                } else {
+                    fontique::QueryStatus::Continue
+                }
             });
+            if let Some(id) = deferred_font {
+                self.font_requests.request(id);
+            }
 
             if matches!(self.last_resort_font, LastResortFont::Unresolved) {
                 if let Some(font) = any_font(self.query) {
@@ -349,20 +362,19 @@ impl<B: Brush> parley_engine::FontSelector for FontSelector<'_, '_, B> {
 
         let mut selected_font = None;
         let mut best_coverage = Coverage::NONE;
-        let mut requested = false;
+        let mut deferred_font = None;
+        let mut best_deferred_font_coverage = Coverage::NONE;
 
         self.query.matches_with(|candidate| {
             let font = match candidate {
                 QueryCandidate::Font(font) => font,
                 QueryCandidate::Deferred(font) => {
-                    // Only the first deferred font that the cluster is in range of is requested. It
-                    // may turn out not to be usable (e.g., it may not actually have glyphs for our
-                    // characters, or the user may not succeed in loading it and removes it). At
-                    // that point, once we're back here, it's possible subsequent deferred fonts get
-                    // yielded.
-                    if !requested && in_unicode_range(font, cluster) {
-                        requested = true;
-                        self.font_requests.request(font.id());
+                    if !best_deferred_font_coverage.is_complete() {
+                        let coverage = deferred_font_coverage(font, cluster);
+                        if coverage > best_coverage.max(best_deferred_font_coverage) {
+                            deferred_font = Some(font.id());
+                            best_deferred_font_coverage = coverage;
+                        }
                     }
                     return fontique::QueryStatus::Continue;
                 }
@@ -400,6 +412,16 @@ impl<B: Brush> parley_engine::FontSelector for FontSelector<'_, '_, B> {
                 fontique::QueryStatus::Continue
             }
         });
+
+        // Only request the deferred font if we'd actually select it over the available fonts. It
+        // may turn out not to be usable (e.g., it may not actually have glyphs for our characters,
+        // or the user may not succeed in loading it and removes it). At that point, once we're back
+        // here, it's possible another deferred font gets requested.
+        if let Some(id) = deferred_font
+            && best_deferred_font_coverage >= best_coverage
+        {
+            self.font_requests.request(id);
+        }
 
         selected_font.map(|font| FontInstanceRef {
             data: &font.blob,
@@ -444,12 +466,17 @@ fn any_font(query: &mut Query<'_>) -> Option<QueryFont> {
     found
 }
 
-/// Returns `true` if `font` may be used for part of `cluster` once its data is available.
-fn in_unicode_range(font: fontique::DeferredFont<'_>, cluster: &mut CharCluster) -> bool {
-    let mut in_range = false;
-    cluster.calculate_coverage(|ch| {
-        in_range |= font.in_unicode_range(ch);
-        false
-    });
-    in_range
+/// Returns the deferred font's coverage of `cluster`, under the assumption it has glyphs for its
+/// entire [`fontique::FontInfo::unicode_range`].
+fn deferred_font_coverage(font: fontique::DeferredFont<'_>, cluster: &mut CharCluster) -> Coverage {
+    let coverage = cluster.calculate_coverage(|ch| font.in_unicode_range(ch));
+    if coverage.total == 0 {
+        // Clusters without characters requiring coverage (like newlines) don't need any particular
+        // font. Their coverage is `0/0`, which counts as complete, so returning `0/0` could cause
+        // this deferred font to be requested and loaded even if no other text needs it. Returning
+        // `Coverage::NONE` will only load this deferred font if no other font is available.
+        Coverage::NONE
+    } else {
+        coverage
+    }
 }
