@@ -23,7 +23,7 @@ use super::{
 };
 use crate::{AtomicCounter, CounterInt};
 use alloc::{string::String, sync::Arc, vec, vec::Vec};
-use hashbrown::{HashMap, HashSet};
+use hashbrown::HashMap;
 use read_fonts::types::NameId;
 #[cfg(feature = "std")]
 use std::path::Path;
@@ -66,8 +66,6 @@ impl Default for CollectionOptions {
 pub struct Collection {
     inner: Inner,
     query_state: query::QueryState,
-    /// The [`DeferredFont`]s requested by queries. See also [`Self::drain_font_requests`].
-    font_requests: HashSet<FontId>,
 }
 
 impl Collection {
@@ -84,7 +82,6 @@ impl Collection {
         Self {
             inner: Inner::new(options),
             query_state: query::QueryState::default(),
-            font_requests: HashSet::default(),
         }
     }
 
@@ -246,9 +243,7 @@ impl Collection {
     ///
     /// The font's data can be provided later using [`Self::supply_deferred_font`].
     ///
-    /// Queries yield such fonts as [`QueryCandidate::Deferred`]. The font's data can be requested
-    /// using [`DeferredFont::request`]. Fonts requested like this are yielded by the collection's
-    /// [`Self::drain_font_requests`].
+    /// Queries yield such fonts as [`QueryCandidate::Deferred`].
     ///
     /// This can be useful, for example, for fonts that are loaded over the network and/or take a
     /// large chunk of memory and are not commonly needed, and particularly so in combination with
@@ -272,23 +267,7 @@ impl Collection {
     ///
     /// Returns `false` if `id` is not a deferred font or if `data` has no usable font at `index`.
     pub fn supply_deferred_font(&mut self, id: FontId, data: Blob<u8>, index: u32) -> bool {
-        let supplied = self.inner.supply_deferred_font(id, data, index);
-        if supplied {
-            self.font_requests.remove(&id);
-        }
-        supplied
-    }
-
-    /// Returns the identifiers of the [`DeferredFont`]s queries [requested](DeferredFont::request)
-    /// since the last call to this method.
-    ///
-    /// Later queries can request the same fonts again, until their data is
-    /// [supplied](Self::supply_deferred_font).
-    ///
-    /// Requests are recorded per [`Collection`] handle, also for
-    /// [shared collections](CollectionOptions::shared).
-    pub fn drain_font_requests(&mut self) -> impl Iterator<Item = FontId> + '_ {
-        self.font_requests.drain()
+        self.inner.supply_deferred_font(id, data, index)
     }
 
     /// Unregisters the font with the given identifier. This can be a font registered with
@@ -296,7 +275,6 @@ impl Collection {
     ///
     /// Returns `true` if the font was removed, `false` otherwise. System fonts can't be removed.
     pub fn unregister_font(&mut self, id: FontId) -> bool {
-        self.font_requests.remove(&id);
         self.inner.unregister_font(id)
     }
 
@@ -305,7 +283,6 @@ impl Collection {
     /// and fallbacks. This will not remove any system fonts.
     pub fn clear(&mut self) {
         self.inner.clear();
-        self.font_requests.clear();
     }
 }
 

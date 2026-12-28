@@ -352,6 +352,7 @@ impl CharCluster {
     /// [`Coverage::total`] may be different from the count of [`Self::chars`], and may also differ
     /// between subsequent calls due to returning the best coverage of either the original
     /// characters or one of the normalized forms.
+    #[inline]
     pub fn calculate_coverage(&mut self, mut covers: impl FnMut(char) -> bool) -> Coverage {
         let len = self.len();
         let mut best_coverage = Mapper {

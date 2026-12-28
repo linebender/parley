@@ -349,13 +349,13 @@ mod tests {
 
     // TODO: This needing to exist demonstrates that these tests are wrongly layered.
     fn root_style() -> ResolvedStyle<u32> {
-        let mut fcx = crate::FontContext {
-            collection: fontique::Collection::new(fontique::CollectionOptions {
+        let mut fcx = crate::FontContext::from_parts(
+            fontique::Collection::new(fontique::CollectionOptions {
                 shared: false,
                 system_fonts: false,
             }),
-            source_cache: fontique::SourceCache::default(),
-        };
+            fontique::SourceCache::default(),
+        );
         crate::resolve::ResolveContext::default().resolve_entire_style_set(
             &mut fcx,
             &crate::TextStyle::default(),

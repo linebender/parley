@@ -107,10 +107,7 @@ pub(crate) fn create_font_context() -> FontContext {
                 .unwrap_or_else(|| panic!("{font_name} font not found"));
         }
     }
-    FontContext {
-        collection,
-        source_cache: SourceCache::default(),
-    }
+    FontContext::from_parts(collection, SourceCache::default())
 }
 
 impl TestEnv {
@@ -155,7 +152,6 @@ impl TestEnv {
         }
     }
 
-    #[cfg(all(target_os = "macos", feature = "system"))]
     pub(crate) fn font_context(&mut self) -> &mut FontContext {
         &mut self.font_cx
     }
