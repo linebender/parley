@@ -474,7 +474,7 @@ fn deferred_font_coverage(font: fontique::DeferredFont<'_>, cluster: &mut CharCl
         // Clusters without characters requiring coverage (like newlines) don't need any particular
         // font. Their coverage is `0/0`, which counts as complete, so returning `0/0` could cause
         // this deferred font to be requested and loaded even if no other text needs it. Returning
-        // `Coverage::NONE` will only load this deferred font if no other font is available.
+        // `Coverage::NONE` means those clusters never request a font.
         Coverage::NONE
     } else {
         coverage
