@@ -25,8 +25,6 @@ pub(crate) struct RunData {
     pub(crate) font_attrs: fontique::Attributes,
     /// Synthesis for rendering (contains variation settings)
     pub(crate) synthesis: fontique::Synthesis,
-    /// The line height
-    pub line_height: f32,
     /// Additional spacing inserted between this run's atoms.
     pub(crate) spacing: Spacing,
     /// The box metrics this run adds to the line box, if this run has uniform box metrics.
@@ -382,14 +380,6 @@ impl<B: Brush> LayoutData<B> {
             !shaped_run.shaped_clusters_range.is_empty(),
             "Shaped runs returned by `parley_engine` must be non-empty"
         );
-        let style_index =
-            self.shaped_text.characters()[shaped_run.characters_range.start as usize].style_index;
-
-        let line_height = self.styles[style_index as usize].line_height.resolve(
-            shaped_run.font_size,
-            &shaped_run.font_metrics,
-            self.quantize,
-        );
 
         // The run's box metrics, if it's uniform across all the styles within the run. A run's box
         // can change mid-run if the line height changes.
@@ -434,7 +424,6 @@ impl<B: Brush> LayoutData<B> {
                 style: run_style.font_style,
             },
             synthesis: font.synthesis,
-            line_height,
             spacing,
             run_box,
             has_mixed_style_atoms,
