@@ -88,10 +88,7 @@ impl<B: Brush> RangedStyleBuilder<B> {
                         new_end_span.range.start = prop.range.end;
                         new_end_span.range.end = original_end;
                         new_span.range.end = prop.range.end;
-                        styles.splice(
-                            first + 1..first + 1,
-                            [new_span, new_end_span].iter().cloned(),
-                        );
+                        styles.splice(first + 1..first + 1, [new_span, new_end_span]);
                         continue;
                     } else {
                         styles.insert(first + 1, new_span);
@@ -116,22 +113,15 @@ impl<B: Brush> RangedStyleBuilder<B> {
                 }
             }
         }
-        let mut prev_index = 0;
-        let mut merged_count = 0;
-        for i in 1..styles.len() {
-            if styles[prev_index].style == styles[i].style {
-                let end = styles[i].range.end;
-                styles[prev_index].range.end = end;
-                merged_count += 1;
-            } else {
-                prev_index += 1;
-                if prev_index != i {
-                    let moved_span = styles[i].clone();
-                    styles[prev_index] = moved_span;
-                }
+
+        // Merge adjacent spans with equal styles.
+        styles.dedup_by(|span, prev| {
+            let equal = span.style == prev.style;
+            if equal {
+                prev.range.end = span.range.end;
             }
-        }
-        styles.truncate(styles.len() - merged_count);
+            equal
+        });
 
         // The root style is always at index 0 and is the parent of every other style.
         style_table.reserve(styles.len() + 1);
