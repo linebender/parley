@@ -170,35 +170,6 @@ impl<'a> Query<'a> {
             }
         }
     }
-
-    /// Returns the [first available font] for the current settings: the first
-    /// font that [`matches_with`](Self::matches_with) would yield, if any.
-    ///
-    /// As in CSS, fonts whose [unicode range] excludes U+0020 SPACE are skipped.
-    ///
-    /// [Deferred fonts](QueryCandidate::Deferred) are also skipped. `on_deferred` is called with the
-    /// first deferred font that otherwise would have been returned, if any.
-    ///
-    /// [first available font]: https://drafts.csswg.org/css-fonts-4/#first-available-font
-    /// [unicode range]: crate::FontInfoOverride::unicode_range
-    pub fn first_available_font(&mut self, on_deferred: impl FnOnce(FontId)) -> Option<QueryFont> {
-        let mut found = None;
-        let mut on_deferred = Some(on_deferred);
-        self.matches_with(|candidate| match candidate {
-            QueryCandidate::Font(font) if font.in_unicode_range(' ') => {
-                found = Some(font.clone());
-                QueryStatus::Stop
-            }
-            QueryCandidate::Deferred(font) if font.in_unicode_range(' ') => {
-                if let Some(on_deferred) = on_deferred.take() {
-                    on_deferred(font.id());
-                }
-                QueryStatus::Continue
-            }
-            _ => QueryStatus::Continue,
-        });
-        found
-    }
 }
 
 impl Drop for Query<'_> {
@@ -530,12 +501,6 @@ mod tests {
             });
         }
         assert_eq!(selected_unrestricted, [true, false, false, true]);
-        assert!(
-            query
-                .first_available_font(|_| {})
-                .unwrap()
-                .in_unicode_range('a')
-        );
     }
 
     #[test]
