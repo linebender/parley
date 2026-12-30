@@ -12,11 +12,11 @@ use super::layout::Layout;
 use super::resolve::{ResolveContext, ResolvedStyle, StyleRun};
 use super::style::{Brush, FontFeature};
 use crate::FloatedBox;
-use crate::font::request_font;
+use crate::context::FontRequests;
 use crate::text_spacing_trim::push_trim_features;
 use crate::{FontContext, FontData, Spacing};
 
-use fontique::{self, FontId, Query, QueryCandidate, QueryFamily, QueryFont};
+use fontique::{self, Query, QueryCandidate, QueryFamily, QueryFont};
 use parlance::{GenericFamily, Tag};
 
 /// If these font features are passed to the shaper, optional ligatures are not applied.
@@ -88,6 +88,7 @@ pub(crate) fn shape_text<'a, B: Brush>(
     text: &str,
     layout: &mut Layout<B>,
     features_scratch: &mut Vec<RangedFeature>,
+    font_requests: &mut FontRequests,
 ) {
     let scale = layout.data.scale;
 
@@ -100,7 +101,7 @@ pub(crate) fn shape_text<'a, B: Brush>(
 
     let font_selector = FontSelector::new(
         &mut fq,
-        &mut fcx.font_requests,
+        font_requests,
         rcx,
         styles,
         char_style_indices,
@@ -147,7 +148,7 @@ enum LastResortFont {
 
 struct FontSelector<'a, 'b, B: Brush> {
     query: &'b mut Query<'a>,
-    font_requests: &'b mut Vec<FontId>,
+    font_requests: &'b mut FontRequests,
     fonts_id: Option<usize>,
     rcx: &'a ResolveContext,
     styles: &'a [ResolvedStyle<B>],
@@ -173,7 +174,7 @@ impl<'a, 'b, B: Brush> FontSelector<'a, 'b, B> {
     /// instead.
     fn new(
         query: &'b mut Query<'a>,
-        font_requests: &'b mut Vec<FontId>,
+        font_requests: &'b mut FontRequests,
         rcx: &'a ResolveContext,
         styles: &'a [ResolvedStyle<B>],
         char_style_indices: &'b [u16],
@@ -317,7 +318,7 @@ impl<B: Brush> parley_engine::FontSelector for FontSelector<'_, '_, B> {
             // The query may yield deferred fonts. Request the first the cluster is in range of.
             query.matches_with(|candidate| match candidate {
                 QueryCandidate::Deferred(font) if in_unicode_range(font, cluster) => {
-                    request_font(self.font_requests, font.id());
+                    self.font_requests.request(font.id());
                     fontique::QueryStatus::Stop
                 }
                 _ => fontique::QueryStatus::Continue,
@@ -361,7 +362,7 @@ impl<B: Brush> parley_engine::FontSelector for FontSelector<'_, '_, B> {
                     // yielded.
                     if !requested && in_unicode_range(font, cluster) {
                         requested = true;
-                        request_font(self.font_requests, font.id());
+                        self.font_requests.request(font.id());
                     }
                     return fontique::QueryStatus::Continue;
                 }

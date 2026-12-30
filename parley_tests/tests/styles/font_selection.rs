@@ -275,7 +275,7 @@ fn style_font_deferred() {
         builder.push_default(StyleProperty::FontFamily(families.into()));
         let mut layout = builder.build(text);
         layout.break_all_lines(None);
-        let requests = env.font_context().drain_font_requests();
+        let requests = env.layout_context().drain_font_requests();
         (requests.collect::<Vec<_>>(), layout.width() > 0.0)
     };
     // The second list has no font to use. No deferred font has U+4E00 in range, and a tab has no
