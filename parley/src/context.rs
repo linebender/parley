@@ -7,6 +7,7 @@ use core::ops::Range;
 
 use alloc::{vec, vec::Vec};
 
+use fontique::FontId;
 use parley_engine::{Analysis, Analyzer, InlineObject, LineBreakConfig, RangedFeature, Shaper};
 
 use super::FontContext;
@@ -44,6 +45,11 @@ pub struct LayoutContext<B: Brush = [u8; 4]> {
     pub(crate) char_style_indices: Vec<u16>,
     pub(crate) features_scratch: Vec<RangedFeature>,
     pub(crate) scx: Shaper,
+
+    /// Deferred fonts requested by layouts.
+    ///
+    /// This is kept between layouts. See [`Self::drain_font_requests`].
+    pub(crate) font_requests: FontRequests,
 }
 
 impl<B: Brush> LayoutContext<B> {
@@ -65,6 +71,7 @@ impl<B: Brush> LayoutContext<B> {
             char_style_indices: vec![],
             features_scratch: Vec::new(),
             scx: Shaper::default(),
+            font_requests: FontRequests::default(),
         }
     }
 
@@ -186,6 +193,23 @@ impl<B: Brush> LayoutContext<B> {
         }
     }
 
+    /// Returns the identifiers of the [deferred fonts] layouts requested since the last call to
+    /// this method.
+    ///
+    /// Later layouts can request the same fonts again, until their data is [supplied] or they are
+    /// [unregistered].
+    ///
+    /// The fonts are from the [`FontContext`]s the layouts were built with. If you use this context
+    /// with multiple font collections, call this method before switching to another one, so you know
+    /// which collection to supply the fonts to.
+    ///
+    /// [deferred fonts]: fontique::Collection::register_deferred_font
+    /// [supplied]: fontique::Collection::supply_deferred_font
+    /// [unregistered]: fontique::Collection::unregister_font
+    pub fn drain_font_requests(&mut self) -> impl Iterator<Item = FontId> + '_ {
+        self.font_requests.0.drain(..)
+    }
+
     fn begin(&mut self) {
         self.rcx.clear();
         self.style_table.clear();
@@ -204,7 +228,22 @@ impl<B: Brush> Default for LayoutContext<B> {
 
 impl<B: Brush> Clone for LayoutContext<B> {
     fn clone(&self) -> Self {
-        // None of the internal state is visible so just return a new instance.
+        // There's no internal state that is visible except for font requests. The new clone hasn't
+        // built any layouts that could have requested fonts, so nothing needs to be visible. Just
+        // return a new instance.
         Self::new()
+    }
+}
+
+/// The font requests, see [`LayoutContext::font_requests`].
+#[derive(Default)]
+pub(crate) struct FontRequests(Vec<FontId>);
+
+impl FontRequests {
+    /// Adds `id`, unless it is already requested.
+    pub(crate) fn request(&mut self, id: FontId) {
+        if !self.0.contains(&id) {
+            self.0.push(id);
+        }
     }
 }

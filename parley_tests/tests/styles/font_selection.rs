@@ -275,14 +275,14 @@ fn style_font_deferred() {
         builder.push_default(StyleProperty::FontFamily(families.into()));
         let mut layout = builder.build(text);
         layout.break_all_lines(None);
-        let requests = env.collection().drain_font_requests();
+        let requests = env.layout_context().drain_font_requests();
         (requests.collect::<Vec<_>>(), layout.width() > 0.0)
     };
     // The second list has no font to use. No deferred font has U+4E00 in range, and a tab has no
-    // character to shape. Only the first deferred font is requested.
+    // character to shape. Only the first deferred font is requested, and only once.
     for families in ["Digits, Other, Roboto", "Digits, Other"] {
         assert_eq!(build(families, "\u{4e00}\t").0, [], "{families}");
-        assert_eq!(build(families, "1").0, [digits], "{families}");
+        assert_eq!(build(families, "11").0, [digits], "{families}");
     }
     // Meanwhile, the text is shaped with the fonts after the deferred one.
     assert!(build("Digits, Roboto", "1").1);

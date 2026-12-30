@@ -155,9 +155,8 @@ impl TestEnv {
         }
     }
 
-    #[cfg(all(target_os = "macos", feature = "system"))]
-    pub(crate) fn font_context(&mut self) -> &mut FontContext {
-        &mut self.font_cx
+    pub(crate) fn layout_context(&mut self) -> &mut LayoutContext<ColorBrush> {
+        &mut self.layout_cx
     }
 
     pub(crate) fn collection(&mut self) -> &mut Collection {

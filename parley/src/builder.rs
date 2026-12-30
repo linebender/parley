@@ -678,6 +678,7 @@ fn build_into_layout<B: Brush>(
             text,
             layout,
             &mut lcx.features_scratch,
+            &mut lcx.font_requests,
         );
     }
 
@@ -687,6 +688,7 @@ fn build_into_layout<B: Brush>(
         &lcx.style_table,
         &mut lcx.scx,
         options.quantize,
+        &mut lcx.font_requests,
         &mut layout.data.style_metrics,
     );
 

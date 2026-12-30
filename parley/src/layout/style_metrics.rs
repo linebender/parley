@@ -55,6 +55,7 @@ use core_maths::CoreFloat;
 use fontique::{Query, QueryFamily};
 use parley_engine::{FontInstance, FontMetrics, Shaper};
 
+use crate::context::FontRequests;
 use crate::resolve::{ResolveContext, ResolvedStyle};
 use crate::style::Brush;
 use crate::{
@@ -108,6 +109,7 @@ pub(crate) fn resolve_style_metrics<B: Brush>(
     styles: &[ResolvedStyle<B>],
     shaper: &mut Shaper,
     quantize: bool,
+    font_requests: &mut FontRequests,
     out: &mut Vec<StyleMetrics>,
 ) {
     out.clear();
@@ -116,7 +118,7 @@ pub(crate) fn resolve_style_metrics<B: Brush>(
     let mut query = fcx.collection.query(&mut fcx.source_cache);
 
     for (index, style) in styles.iter().enumerate() {
-        let font_metrics = first_available_font(&mut query, rcx, style)
+        let font_metrics = first_available_font(&mut query, font_requests, rcx, style)
             .map(|font| {
                 let variations = rcx.variations(style.font_variations).unwrap_or(&[]);
                 shaper.font_metrics(font.as_ref(), style.font_size, variations)
@@ -326,9 +328,12 @@ pub(crate) fn inline_box_placement(
 
 /// The [first available font] of `style`.
 ///
+/// If that font is deferred, it is added to `font_requests` and the next available font is returned.
+///
 /// [first available font]: https://drafts.csswg.org/css-fonts-4/#first-available-font
 fn first_available_font<B: Brush>(
     query: &mut Query<'_>,
+    font_requests: &mut FontRequests,
     rcx: &ResolveContext,
     style: &ResolvedStyle<B>,
 ) -> Option<FontInstance> {
@@ -339,7 +344,7 @@ fn first_available_font<B: Brush>(
         weight: style.font_weight,
         style: style.font_style,
     });
-    let font = query.first_available_font()?;
+    let font = query.first_available_font(|id| font_requests.request(id))?;
     Some(FontInstance {
         font: FontData {
             data: font.blob,
