@@ -540,6 +540,7 @@ impl<B: Brush> ResolvedStyle<B> {
             overflow_wrap: self.overflow_wrap,
             text_wrap_mode: self.text_wrap_mode,
             white_space_collapse: self.white_space_collapse,
+            text_spacing_trim: self.text_spacing_trim,
             locale: self.locale,
         }
     }

@@ -4,13 +4,64 @@
 use alloc::vec::Vec;
 use core::range::Range;
 
-use parlance::{BidiLevel, FontFeature, Language, Tag, TextSpacingTrimAdjacent};
+use parlance::{
+    BidiLevel, FontFeature, Language, Tag, TextSpacingTrimAdjacent, TextSpacingTrimStart,
+};
+use parley_engine::shape::Edit;
 use parley_engine::{Analysis, CharInfo, RangedFeature, TextSpacingTrimClass};
 
+use crate::layout::LayoutData;
 use crate::resolve::ResolvedStyle;
 use crate::style::Brush;
 
 const HALF_WIDTH: FontFeature = FontFeature::new(Tag::new(b"halt"), 1);
+const FULL_WIDTH: FontFeature = FontFeature::new(Tag::new(b"halt"), 0);
+
+pub(crate) fn line_start_trim<B: Brush>(
+    data: &LayoutData<B>,
+    run_idx: usize,
+    char_index: u32,
+    first_line: bool,
+) -> Option<StartTrim> {
+    let ch = data.shaped_text.characters().get(char_index as usize)?;
+    if ch.text_spacing_trim_class != TextSpacingTrimClass::FullwidthOpen {
+        return None;
+    }
+    let trim = data.styles[usize::from(ch.style_index)].text_spacing_trim;
+    if trim.always || data.shaped_text.runs()[run_idx].bidi_level.is_rtl() {
+        return None;
+    }
+
+    match trim.start {
+        TextSpacingTrimStart::Trim => Some(StartTrim::Trim),
+        TextSpacingTrimStart::SpaceFirst => (!first_line).then_some(StartTrim::Trim),
+        TextSpacingTrimStart::Space => (!first_line
+            // An an optimisation, we avoid reshaping if we can cheaply determine we
+            // wouldn't have been trimmed.
+            // (TODO: This feels a bit brittle - e.g. if there's a font which defaults to halfwidth
+            // punctuation, where we'd maybe need to make it fullwidth explicitly using `fwid`?)
+            && trim.adjacent == TextSpacingTrimAdjacent::Trim)
+            .then_some(StartTrim::Space),
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum StartTrim {
+    Space,
+    Trim,
+}
+
+impl StartTrim {
+    pub(crate) fn edit(self) -> Edit<'static> {
+        Edit::Features {
+            chars: 1,
+            features: match self {
+                Self::Space => &[FULL_WIDTH],
+                Self::Trim => &[HALF_WIDTH],
+            },
+        }
+    }
+}
 
 /// Calculates the OpenType features to apply for [`parlance::TextSpacingTrimAdjacent`] (as well
 /// as [`parlance::TextSpacingTrim::TRIM_ALL`]).

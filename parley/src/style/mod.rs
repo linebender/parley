@@ -308,10 +308,7 @@ pub enum StyleProperty<'a, B: Brush> {
     /// <div class="warning">
     ///
     /// This is currently partially implemented, in that the behaviour does not change at
-    /// line start and end. This means that the [`TextSpacingTrimStart`] and [`TextSpacingTrimEnd`] values
-    /// have no effect. Only [`TextSpacingTrimAdjacent`] or [`TextSpacingTrim::always`] is followed.
-    /// At line start/end, the trimming uses what [`TextSpacingTrimAdjacent`] would have done were the
-    /// line break not where it is.
+    /// line end. This means that the [`TextSpacingTrim::end`] value has no effect.
     ///
     /// </div>
     ///
