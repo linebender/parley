@@ -88,6 +88,12 @@ impl FamilyNameMap {
         }
     }
 
+    /// Removes the given family identifier, its name, and its aliases.
+    pub(crate) fn remove(&mut self, id: FamilyId) {
+        self.id_map.remove(&id);
+        self.name_map.retain(|_, name| name.id() != id);
+    }
+
     /// Returns an iterator over all of the font family names, including aliases.
     pub(crate) fn iter(&self) -> impl Iterator<Item = &FamilyName> + Clone {
         self.name_map.values()
