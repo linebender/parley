@@ -28,10 +28,7 @@ pub fn system_fonts_init() -> Vec<Benchmark> {
             b.iter(|| {
                 // Creating the collection triggers system font enumeration and scanning/parsing
                 // work (e.g. reading font name tables).
-                let mut collection = Collection::new(CollectionOptions {
-                    shared: false,
-                    system_fonts: true,
-                });
+                let collection = Collection::new(CollectionOptions { system_fonts: true });
 
                 // Force a read to prevent the optimizer from treating initialization as unused.
                 let family_count = collection.family_names().count();
